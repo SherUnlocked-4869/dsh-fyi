@@ -56,11 +56,11 @@ async function fixture(pending = false, settings: Partial<Settings> = {}) {
   const fiber = await ctx.plugin({ name: 'ysk-test', inject: ['llm', 'agents', 'storageDomain'],
     apply: child => apply(child, { get: () => ({ ...defaults, enabled: true, ...settings }) } as never),
   })
-  const api = async (input: unknown, headers = { 'content-type': 'application/json' }, path = '/api/you-should-know') => routes.get(path)!(new Request(`http://host${path}`, {
+  const api = async (input: unknown, headers = { 'content-type': 'application/json' }, path = '/api/dsh-fyi') => routes.get(path)!(new Request(`http://host${path}`, {
     method: 'POST', headers, body: typeof input === 'string' ? input : JSON.stringify(input),
   }))
   const read = async () => (await api({ sessionId: 'main' })).json()
-  const topics = async (input: unknown = { action: 'read' }) => api(input, { 'content-type': 'application/json' }, '/api/you-should-know/topics')
+  const topics = async (input: unknown = { action: 'read' }) => api(input, { 'content-type': 'application/json' }, '/api/dsh-fyi/topics')
   const flush = async () => { await read(); await new Promise(resolve => setTimeout(resolve, 0)); await read() }
   const run = async (agent: Agent, step: number) => {
     const event = agent.session.append('step/start', { turn: 1, step })

@@ -9,4 +9,4 @@ const declarations = spawnSync(process.execPath, ['node_modules/typescript/bin/t
 if (declarations.status !== 0) process.exit(declarations.status ?? 1)
 await build({ entryPoints: ['src/host/index.ts'], outfile: 'dist/host/index.js', bundle: true, platform: 'node', format: 'esm', packages: 'external', target: 'node24' })
 const client = await build({ entryPoints: ['src/client/index.tsx'], bundle: true, platform: 'browser', format: 'cjs', external: ['react', 'react/jsx-runtime'], target: 'es2022', write: false })
-await writeFile('dist/client.js', `window.__ModuleLoader__.load({ id: 'dsh-you-should-know', factory(require) { const module = { exports: {} }; const exports = module.exports;\n${client.outputFiles[0].text}\nreturn module.exports; } });\n`)
+await writeFile('dist/client.js', `window.__ModuleLoader__.load({ id: 'dsh-fyi', factory(require) { const module = { exports: {} }; const exports = module.exports;\n${client.outputFiles[0].text}\nreturn module.exports; } });\n`)

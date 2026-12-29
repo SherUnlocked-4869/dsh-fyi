@@ -11,7 +11,7 @@ import { isMainRequest } from './request.js'
 import type { Config as LiveConfig } from './config.js'
 export { Config } from './config.js'
 
-export const name = 'you-should-know'
+export const name = 'dsh-fyi'
 export const inject = ['llm', 'agents', 'storageDomain']
 const spec = defineDomain({
   name: 'you_should_know', version: 1, tables: {},
@@ -62,7 +62,7 @@ export async function apply(ctx: Context, config: LiveConfig): Promise<void> {
   const engine = new Engine(domain.global.get(), {
     settings: () => config.get(), save: state => domain.global.set(state), now: Date.now,
     generate: (snapshot, prompt, settings, signal) => ctx.agents.withoutInitiator(() => generate(ctx, snapshot, prompt, settings, signal)),
-    error: () => console.warn('[You Should Know] 观察或状态保存失败，请检查模型与存储配置。'),
+    error: () => console.warn('[FYI] 观察或状态保存失败，请检查模型与存储配置。'),
   })
   ctx.effect(() => async () => { await engine.dispose(); await domain.close() })
   const frames = new Map<string, { turn: number; step: number }>()
@@ -96,7 +96,7 @@ export async function apply(ctx: Context, config: LiveConfig): Promise<void> {
   })
   ctx.inject(['connection'], child => {
     child.connection.fetch.register({
-      path: '/api/you-should-know/topics', methods: ['POST'], requestBody: 'streaming',
+      path: '/api/dsh-fyi/topics', methods: ['POST'], requestBody: 'streaming',
       fetch: async request => {
         try {
           const input = topicsRequestSchema.parse(await body(request))
@@ -110,7 +110,7 @@ export async function apply(ctx: Context, config: LiveConfig): Promise<void> {
       },
     })
     child.connection.fetch.register({
-      path: '/api/you-should-know', methods: ['POST'], requestBody: 'streaming',
+      path: '/api/dsh-fyi', methods: ['POST'], requestBody: 'streaming',
       fetch: async request => {
         try {
           const input = requestSchema.parse(await body(request))

@@ -1,13 +1,15 @@
-![You Should Know：在任务进行时，提醒值得了解的事实与方案取舍](docs/assets/hero.png)
+![FYI：在任务进行时，提醒值得了解的事实与方案取舍](docs/assets/hero.png)
 
-# You Should Know
+# FYI
 
 [English](README.md) · [简体中文](README.zh-CN.md)
 
-[![检查](https://github.com/lolipop-1x1/dsh-you-should-know/actions/workflows/check.yml/badge.svg)](https://github.com/lolipop-1x1/dsh-you-should-know/actions/workflows/check.yml)
+[![检查](https://github.com/SherUnlocked-4869/dsh-fyi/actions/workflows/check.yml/badge.svg)](https://github.com/SherUnlocked-4869/dsh-fyi/actions/workflows/check.yml)
 [![许可证：MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
 DeepSeek Harness 的任务提醒插件。在任务进行时，观察已有会话中的重要事实、方案取舍和必要知识，帮助你理解可能遗漏的事项。
+
+> **维护分支。** FYI 继续维护 [lolipop-1x1/dsh-you-should-know](https://github.com/lolipop-1x1/dsh-you-should-know)，并适配 DeepSeek Harness 0.4。原始设计与实现归 lolipop-1x1 所有。
 
 - **简短提醒**：在输入框上方悬浮展示，可收起，不挤占聊天内容。
 - **按需解释**：展开了解原因和影响；已经知道的主题可以标记为已了解。
@@ -35,8 +37,8 @@ DeepSeek Harness 的任务提醒插件。在任务进行时，观察已有会话
 ### 从源码构建安装包
 
 ```sh
-git clone https://github.com/lolipop-1x1/dsh-you-should-know.git
-cd dsh-you-should-know
+git clone https://github.com/SherUnlocked-4869/dsh-fyi.git
+cd dsh-fyi
 npm ci
 npm run check
 npm pack
@@ -45,12 +47,18 @@ npm pack
 将生成的安装包添加到你的 Harness profile：
 
 ```sh
-dsh plugin --profile web add -w /absolute/path/dsh-you-should-know-0.3.0.tgz
+dsh plugin --profile web add -w /absolute/path/dsh-fyi-0.4.0.tgz
 ```
 
 将 `web` 替换为实际 profile 名称，并修改安装包的绝对路径。`-w` 允许 pnpm 在 profile 的 workspace 根安装。桌面端可使用其插件安装入口或随附 CLI。
 
-安装后重启目标 Harness profile，让宿主加载插件的服务端与客户端模块。打开 **设置 → You Should Know** 确认插件已加载。
+也可以直接安装 [v0.4.0 发布页](https://github.com/SherUnlocked-4869/dsh-fyi/releases/tag/v0.4.0) 上的预构建包：
+
+```sh
+dsh plugin --profile web add https://github.com/SherUnlocked-4869/dsh-fyi/releases/download/v0.4.0/dsh-fyi-0.4.0.tgz
+```
+
+安装后重启目标 Harness profile，让宿主加载插件的服务端与客户端模块。打开 **设置 → FYI** 确认插件已加载。
 
 已构建的安装包无需在安装时编译源码。通过 Git 地址安装源码时，`prepare` 会安装开发依赖并构建；pnpm 10 及以上可能需要为本包单独授权构建。
 
@@ -70,7 +78,7 @@ dsh plugin --profile web add -w /absolute/path/dsh-you-should-know-0.3.0.tgz
 
 ## 设置
 
-在 **设置 → You Should Know** 中调整，下列设置会自动保存。
+在 **设置 → FYI** 中调整，下列设置会自动保存。
 
 | 设置 | 默认值 | 可选项 |
 | --- | --- | --- |
@@ -81,7 +89,7 @@ dsh plugin --profile web add -w /absolute/path/dsh-you-should-know-0.3.0.tgz
 | 每轮检查次数上限 | 不限（0） | 不限、1、3、5 或自定义非负整数 |
 | 主题记录 | 已展示、已了解各最多 50 条 | 分别查看、刷新和确认清空 |
 
-![You Should Know 设置菜单：语言、模型、步长、检查上限与主题记录](docs/assets/settings-zh.jpg)
+![FYI 设置菜单：语言、模型、步长、检查上限与主题记录](docs/assets/settings-zh.jpg)
 
 *菜单示例选用了 GPT-6-Luna、每轮最多检查 1 次，并关闭了自动观察；出厂默认值见上表。*
 
@@ -117,9 +125,11 @@ dsh plugin --profile web add -w /absolute/path/dsh-you-should-know-0.3.0.tgz
 
 提醒、解释、主题与必要的交互状态保存在 Harness 存储域，路径和后端由宿主管理；完整请求快照仅保存在内存。提示词要求避免在提醒中复述凭证和个人信息，但这不会从发送给模型的完整上下文中移除这些内容。
 
+为保留上游版本已保存的数据，存储域仍沿用 `you_should_know` 这一名称。
+
 ## 开发与贡献
 
-欢迎通过 [Issues](https://github.com/lolipop-1x1/dsh-you-should-know/issues) 提交问题或建议，通过 Pull Request 贡献改进。报告问题时，请提供 Harness 和插件版本、操作系统、profile、复现步骤及预期结果；去除凭证、私人会话和个人路径。
+欢迎通过 [Issues](https://github.com/SherUnlocked-4869/dsh-fyi/issues) 提交问题或建议，通过 Pull Request 贡献改进。报告问题时，请提供 Harness 和插件版本、操作系统、profile、复现步骤及预期结果；去除凭证、私人会话和个人路径。
 
 ```sh
 npm ci

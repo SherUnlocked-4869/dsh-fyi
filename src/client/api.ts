@@ -8,7 +8,7 @@ export type ResponseState = z.infer<typeof responseSchema>
 export type Fetch = (input: string | URL, init?: RequestInit) => Promise<Response>
 export function createApi(fetcher: Fetch) {
   return async (body: Record<string, unknown>, signal: AbortSignal): Promise<ResponseState> => {
-    const response = await fetcher('/api/you-should-know', {
+    const response = await fetcher('/api/dsh-fyi', {
       method: 'POST', headers: { 'content-type': 'application/json' },
       body: JSON.stringify(body), signal, credentials: 'same-origin',
     })
@@ -19,7 +19,7 @@ export function createApi(fetcher: Fetch) {
 export type Api = ReturnType<typeof createApi>
 export function createTopicsApi(fetcher: Fetch) {
   return async (body: { action: 'read' } | { action: 'clear'; list: TopicList }, signal: AbortSignal): Promise<Topics> => {
-    const response = await fetcher('/api/you-should-know/topics', {
+    const response = await fetcher('/api/dsh-fyi/topics', {
       method: 'POST', headers: { 'content-type': 'application/json' },
       body: JSON.stringify(body), signal, credentials: 'same-origin',
     })

@@ -36,7 +36,7 @@ async function fixture() {
   Object.assign(globalThis, { __DSH_TRANSPORT__: { fetch: async (input: unknown, init: RequestInit) => {
     const body = JSON.parse(init.body as string)
     requests.push({ ...body, path: input })
-    if (input === '/api/you-should-know/topics') {
+    if (input === '/api/dsh-fyi/topics') {
       if (topicsFail) return Response.json({}, { status: 500 })
       if (body.action === 'clear') topics = { ...topics, [body.list]: [] }
       return Response.json(topics)
@@ -211,7 +211,7 @@ const tests: [string, (f: Awaited<ReturnType<typeof fixture>>) => Promise<void>]
   }],
   ['已有草稿不发起带回请求，也不覆盖输入', async f => {
     await f.draft('保留用户草稿'); await f.click('带回主会话')
-    assert(!f.requests.some(request => request.action && request.path === '/api/you-should-know'), '已有草稿仍请求带回')
+    assert(!f.requests.some(request => request.action && request.path === '/api/dsh-fyi'), '已有草稿仍请求带回')
     assert(!f.inserted(), '草稿被覆盖')
   }],
   ['输入在请求期间变化时 CAS 拒绝，不确认带回', async f => {
@@ -222,7 +222,7 @@ const tests: [string, (f: Awaited<ReturnType<typeof fixture>>) => Promise<void>]
   ['成功插入后才确认带回，并清除提醒', async f => {
     await f.click('带回主会话'); await pause()
     assert(f.inserted().includes('隔离测试提醒。'), '提醒没有写入输入')
-    assert(f.requests.filter(request => request.action && request.path === '/api/you-should-know').map(request => request.action).join(',') === 'chat,chat-confirm', '两阶段顺序错误')
+    assert(f.requests.filter(request => request.action && request.path === '/api/dsh-fyi').map(request => request.action).join(',') === 'chat,chat-confirm', '两阶段顺序错误')
     assert(!document.querySelector('.dshysk-card'), '确认后提醒未清除')
   }],
   ['卸载后的迟到动作不能写入输入或提交确认', async f => {

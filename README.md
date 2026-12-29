@@ -1,13 +1,15 @@
-![You Should Know: surface important facts and trade-offs while a task is running](docs/assets/hero.png)
+![FYI: surface important facts and trade-offs while a task is running](docs/assets/hero.png)
 
-# You Should Know
+# FYI
 
 [English](README.md) · [简体中文](README.zh-CN.md)
 
-[![Checks](https://github.com/lolipop-1x1/dsh-you-should-know/actions/workflows/check.yml/badge.svg)](https://github.com/lolipop-1x1/dsh-you-should-know/actions/workflows/check.yml)
+[![Checks](https://github.com/SherUnlocked-4869/dsh-fyi/actions/workflows/check.yml/badge.svg)](https://github.com/SherUnlocked-4869/dsh-fyi/actions/workflows/check.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
 A task reminder plugin for DeepSeek Harness. It observes the existing conversation while a task is running and surfaces important facts, trade-offs, and background knowledge you may have missed.
+
+> **Maintained fork.** FYI continues [lolipop-1x1/dsh-you-should-know](https://github.com/lolipop-1x1/dsh-you-should-know) and is maintained for DeepSeek Harness 0.4. Original design and implementation by lolipop-1x1.
 
 - **Brief notes**: a floating panel above the input, with a minimize control, that does not push the conversation upward.
 - **Explanations on demand**: learn why a note matters, or mark a familiar topic as understood.
@@ -35,8 +37,8 @@ Development dependencies are locked to `0.4.0-rc.1`; CI verifies against the sam
 ### Build an installation package from source
 
 ```sh
-git clone https://github.com/lolipop-1x1/dsh-you-should-know.git
-cd dsh-you-should-know
+git clone https://github.com/SherUnlocked-4869/dsh-fyi.git
+cd dsh-fyi
 npm ci
 npm run check
 npm pack
@@ -45,12 +47,18 @@ npm pack
 Add the generated package to your Harness profile:
 
 ```sh
-dsh plugin --profile web add -w /absolute/path/dsh-you-should-know-0.3.0.tgz
+dsh plugin --profile web add -w /absolute/path/dsh-fyi-0.4.0.tgz
 ```
 
 Replace `web` with your profile name and adjust the absolute package path. The `-w` option allows pnpm to install at the profile's workspace root. Desktop users can use the plugin installation interface or bundled CLI.
 
-Restart the target Harness profile after installation so the host loads both plugin modules. Open **Settings → You Should Know** to confirm that the plugin loaded.
+Or install the prebuilt package attached to the [v0.4.0 release](https://github.com/SherUnlocked-4869/dsh-fyi/releases/tag/v0.4.0):
+
+```sh
+dsh plugin --profile web add https://github.com/SherUnlocked-4869/dsh-fyi/releases/download/v0.4.0/dsh-fyi-0.4.0.tgz
+```
+
+Restart the target Harness profile after installation so the host loads both plugin modules. Open **Settings → FYI** to confirm that the plugin loaded.
 
 A prebuilt package does not need a source build during installation. When installing source through a Git URL, `prepare` installs development dependencies and builds the plugin. pnpm 10 or later may require explicit build approval for this package.
 
@@ -70,7 +78,7 @@ Notes help you understand a task. They are not fact checks or execution reviews:
 
 ## Settings
 
-Open **Settings → You Should Know**. Changes save automatically.
+Open **Settings → FYI**. Changes save automatically.
 
 | Setting | Default | Options |
 | --- | --- | --- |
@@ -120,9 +128,11 @@ Requests use the model services already configured in Harness. When you select a
 
 Notes, explanations, topics, and required interaction state are saved in the Harness storage domain; the host manages the path and backend. Full request snapshots stay in memory only. Prompts ask the model not to repeat credentials or personal information in notes, but this does not remove such information from the full context sent to the model.
 
+The storage domain name `you_should_know` is kept from the upstream plugin so existing saved data remains available after upgrading to FYI.
+
 ## Development and contributing
 
-Report bugs or suggest improvements through [Issues](https://github.com/lolipop-1x1/dsh-you-should-know/issues), or contribute a Pull Request. Include the Harness and plugin versions, operating system, profile, reproduction steps, and expected result. Remove credentials, private conversations, and personal paths.
+Report bugs or suggest improvements through [Issues](https://github.com/SherUnlocked-4869/dsh-fyi/issues), or contribute a Pull Request. Include the Harness and plugin versions, operating system, profile, reproduction steps, and expected result. Remove credentials, private conversations, and personal paths.
 
 ```sh
 npm ci

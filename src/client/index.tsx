@@ -27,7 +27,7 @@ export function apply(ctx: Context): void {
   const topicsApi = createTopicsApi(fetcher)
   const useSettings = () => {
     const locale = useSyncExternalStore(listener => ctx.locale.subscribe(listener), () => ctx.locale.getSnapshot().active)
-    const form = ctx.configForms.get<Settings>('dsh-you-should-know')
+    const form = ctx.configForms.get<Settings>('dsh-fyi')
     const snapshot = useSyncExternalStore(listener => form.subscribe(listener), () => form.getSnapshot())
     const language = languageOf(snapshot.value?.language, locale)
     return { form, snapshot, language }
@@ -131,7 +131,7 @@ export function apply(ctx: Context): void {
     return <div className="dshysk-anchor">
       {collapsedId === view.id ? <button className="dshysk-trigger" type="button" autoFocus aria-label={t('open')} aria-expanded="false" onClick={() => { focusOnReopen.current = true; setCollapsedId(undefined) }}>
         <span className="dshysk-mark" aria-hidden="true">i</span>{label}<span aria-hidden="true">↑</span>
-      </button> : <aside className="dshysk-card" aria-label="You Should Know" onKeyDown={event => {
+      </button> : <aside className="dshysk-card" aria-label="FYI" onKeyDown={event => {
         if (event.key === 'Escape') { event.stopPropagation(); setCollapsedId(view.id) }
       }}>
         <div className="dshysk-header">
@@ -286,7 +286,7 @@ export function apply(ctx: Context): void {
     const found = catalog?.groups.some(group => group.id === value.provider && group.models.some(model => model.id === value.model))
     return <section className="dshysk-settings" aria-labelledby={`${id}-title`}>
       <header className="dshysk-settings-header">
-        <h3 id={`${id}-title`}>You Should Know</h3>
+        <h3 id={`${id}-title`}>FYI</h3>
         <p>{t('settingsIntro')}</p>
       </header>
       <div className="dshysk-settings-rows">
@@ -366,6 +366,6 @@ export function apply(ctx: Context): void {
     document.head.append(element)
     return () => element.remove()
   })
-  ctx.slots.inject('conversation.input.dock', () => ctx.slots.register({ name: 'conversation.input.dock', id: 'you-should-know', order: 70 }, Card))
-  ctx.slots.inject('settings.section', () => ctx.configForms.whileServed(['dsh-you-should-know'], () => ctx.slots.register({ name: 'settings.section', id: 'you-should-know', order: 66, label: 'You Should Know' }, SettingsPage)))
+  ctx.slots.inject('conversation.input.dock', () => ctx.slots.register({ name: 'conversation.input.dock', id: 'dsh-fyi', order: 70 }, Card))
+  ctx.slots.inject('settings.section', () => ctx.configForms.whileServed(['dsh-fyi'], () => ctx.slots.register({ name: 'settings.section', id: 'dsh-fyi', order: 66, label: 'FYI' }, SettingsPage)))
 }

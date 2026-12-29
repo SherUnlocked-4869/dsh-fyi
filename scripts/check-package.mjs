@@ -11,7 +11,7 @@ assert.equal(evaluatePluginCompatibility(manifest, {}, getDshRuntimeVersion()), 
 const client = await readFile('dist/client.js', 'utf8')
 let registration
 vm.runInNewContext(client, { window: { __ModuleLoader__: { load: value => { registration = value } } } })
-assert.equal(registration.id, 'dsh-you-should-know')
+assert.equal(registration.id, 'dsh-fyi')
 const react = await import('react')
 const jsx = await import('react/jsx-runtime')
 const exports = registration.factory(name => {
@@ -49,7 +49,7 @@ try {
     ...(id === 'dsh-storage-domain' ? { config: { backend: 'json' } } : {}),
   })))
   entries.push({ id: 'dsh-agent', name: pathToFileURL(require.resolve('@deepseek-ai/dsh-agent')).href })
-  entries.push({ id: 'dsh-you-should-know', name: new URL('../dist/host/index.js', import.meta.url).href })
+  entries.push({ id: 'dsh-fyi', name: new URL('../dist/host/index.js', import.meta.url).href })
   context = await boot('ysk-package-check', path, [{ insert: entries }])
   assert.ok(context.storageDomain.get('you_should_know'), '插件必须实际打开自身存储域')
   await context.fiber.dispose()

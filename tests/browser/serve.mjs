@@ -9,7 +9,7 @@ const result = await build({
 })
 const html = `<!doctype html><html lang="zh-CN"><meta charset="UTF-8"><title>客户端回归测试</title>
 <style>html{color-scheme:light;background:#fff;color:#1c1e21}html[data-theme=dark]{color-scheme:dark;background:#29292c;color:#f9fafb}body{font:14px system-ui;margin:24px}button,select{padding:6px}#dock{position:relative;margin-top:420px}#results{white-space:pre-wrap}#settings{max-width:640px}#preview-controls{display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin:16px 0}</style>
-<h1>You Should Know 客户端回归</h1><p>真实 React 组件与确定性模拟接口；不连接 Harness 会话或模型。</p>
+<h1>FYI 客户端回归</h1><p>真实 React 组件与确定性模拟接口；不连接 Harness 会话或模型。</p>
 <button id="run">运行回归</button><pre id="results" role="status"></pre>
 <div id="preview-controls"><button id="preview">显示设置演示</button>
 <label>演示主题 <select id="theme"><option value="light">浅色</option><option value="dark">深色</option></select></label>

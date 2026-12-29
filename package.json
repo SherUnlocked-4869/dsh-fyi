@@ -1,16 +1,16 @@
 {
-  "name": "dsh-you-should-know",
-  "version": "0.3.0",
-  "description": "在 DeepSeek Harness 任务中提醒用户理解重要事实和方案取舍。",
+  "name": "dsh-fyi",
+  "version": "0.4.0",
+  "description": "FYI：在 DeepSeek Harness 任务中提醒用户理解重要事实和方案取舍。",
   "type": "module",
   "license": "MIT",
-  "author": "lolipop-1x1",
+  "author": "SherUnlocked-4869 (maintained fork of lolipop-1x1)",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/lolipop-1x1/dsh-you-should-know.git"
+    "url": "git+https://github.com/SherUnlocked-4869/dsh-fyi.git"
   },
   "bugs": {
-    "url": "https://github.com/lolipop-1x1/dsh-you-should-know/issues"
+    "url": "https://github.com/SherUnlocked-4869/dsh-fyi/issues"
   },
   "engines": {
     "node": "^24.22.3 || >=26.13.1",
