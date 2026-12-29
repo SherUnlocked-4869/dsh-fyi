@@ -1,5 +1,6 @@
 import { Context } from '@deepseek-ai/cordis'
 import AgentRegistry, { type Agent } from '@deepseek-ai/dsh-agent'
+import { registerTestAgent, unsupportedInbox, unsupportedModel } from '@deepseek-ai/dsh-agent-loop-testkit'
 import LlmRuntime, { LlmAdapter, createUserMessage, type GenerateOptions, type StreamChunk } from '@deepseek-ai/dsh-llm'
 import { SessionId, buildSessionHeader, checkSessionLog } from '@deepseek-ai/dsh-session'
 import { ArraySessionData } from '@deepseek-ai/dsh-session-data'
@@ -30,11 +31,11 @@ async function fixture(pending = false, settings: Partial<Settings> = {}) {
   ctx.provide('connection', { fetch: { register: value => { routes.set(value.path, value.fetch); return () => routes.delete(value.path) } } } as never)
   const agents = await Promise.all(['main', 'child'].map(async id => {
     const session = makeSession(id, id === 'child' ? { origin: 'subagent' } : undefined)
-    const agent = { id: session.id, session, ctx, options: {}, status: 'idle', inbox: {},
-      send() {}, followup() {}, steer() {}, inject() {}, cancel() {},
+    const agent = { id: session.id, session, ctx, options: {}, status: 'idle', inbox: unsupportedInbox(),
+      model: unsupportedModel(), wake() {}, send() {}, followup() {}, steer() {}, inject() {}, cancel() {},
       runMaintenance: task => task(new AbortController().signal), whenIdle: async () => {},
-    } as Agent
-    await ctx.agents.register(agent)
+    } as unknown as Agent
+    await registerTestAgent(ctx, agent)
     return agent
   }))
   let release!: () => void

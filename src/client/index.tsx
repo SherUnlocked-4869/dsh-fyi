@@ -17,7 +17,7 @@ import { copy, type CopyKey } from './i18n.js'
 import { createApi, createTopicsApi, type Fetch, type ResponseState } from './api.js'
 import { styles } from './styles.js'
 
-export const inject = ['slots', 'locale', 'configForms', 'remote', 'remote.models']
+export const inject = ['slots', 'locale', 'configForms', 'remote', 'remote:models']
 
 export function apply(ctx: Context): void {
   const globals = globalThis as typeof globalThis & { __DSH_TRANSPORT__?: ClientTransportHooks }
