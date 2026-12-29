@@ -44,6 +44,7 @@ function abortable(signal: AbortSignal, run: () => Promise<string>): Promise<str
 export class Engine {
   private tail: Promise<void> = Promise.resolve()
   private jobs = new Map<string, Job>()
+  private pendingUsage = new Map<string, Pick<Job, 'turn' | 'usage'>>()
   private snapshots = new Map<string, Snapshot>()
   private frames = new Map<string, Frame>()
   private stops = new Map<string, number>()
@@ -85,7 +86,13 @@ export class Engine {
     job.controller.abort()
     this.jobs.delete(id)
     if (job.purpose === 'observation') job.usage.result = 'cancelled'
-    void this.enqueue(() => this.saveUsage(id, job))
+    // 触发取消的读取和已排队的读取都可能先于保存完成，期间仍须看到本轮最终用量。
+    const pending = { turn: job.turn, usage: job.usage }
+    this.pendingUsage.set(id, pending)
+    void this.enqueue(async () => {
+      try { await this.saveUsage(id, job) }
+      finally { if (this.pendingUsage.get(id) === pending) this.pendingUsage.delete(id) }
+    })
   }
   private language(id: string, settings = this.ports.settings()): Language {
     // 同一会话优先使用最早仍在线的客户端，避免不同语言的心跳反复取消任务。
@@ -218,7 +225,9 @@ export class Engine {
       ? this.ports.workspace(id) : { id: 'global', label: '' }
   }
   private observation(id: string, turn?: number): Observation | undefined {
-    return this.state.observations?.find(item => item.id === id && item.turn === turn)
+    const row = this.state.observations?.find(item => item.id === id && item.turn === turn)
+    const pending = this.pendingUsage.get(id)
+    return row && pending?.turn === row.turn ? { ...row, usage: pending.usage } : row
   }
   private updateObservation(observation: Observation): State {
     return { ...this.state, observations: [...this.state.observations!.filter(item => item.id !== observation.id), observation] }

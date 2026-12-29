@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState, useSyncExternalStore } from 'react'
+import { useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
 import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-client-locale/client'
 import type {} from '@deepseek-ai/dsh-client-ui-conversation/client'
@@ -54,9 +54,12 @@ export function apply(ctx: Context): void {
     const panel = panels.usePanel(props.sessionId)
     const closePanel = () => panels.update(props.sessionId, { open: false })
     const t = (key: CopyKey) => copy(language, key)
-    const hasDraft = props.useInput(input => !!input.draft.trim())
-    const hasAttachments = props.useInput(input => input.attachmentIds.length > 0)
-    const inputPhase = props.useInput(input => input.phase)
+    const inputBlocked = props.useInput(input => input.phase !== 'plain' || input.attachmentIds.length > 0 || !!input.draft.trim())
+    const inputRevision = useRef(0)
+    // 纯附件不会改变宿主的文字版本。等待带回响应时，一旦输入框被占用就让这次插入失效。
+    useLayoutEffect(() => {
+      if (inputBlocked) inputRevision.current++
+    }, [inputBlocked])
     const [state, setState] = useState<ResponseState>()
     const [message, setMessage] = useState('')
     const [busy, setBusy] = useState(false)
@@ -147,7 +150,8 @@ export function apply(ctx: Context): void {
     const act = async (action: string, savedId?: string, control?: Control) => {
       const view = state?.view
       if ((!view && !control && !savedId) || busy || operations.current.size) return
-      if (action === 'chat' && (hasDraft || hasAttachments || inputPhase !== 'plain')) { setMessage(t('draft')); return }
+      if (action === 'chat' && inputBlocked) { setMessage(t('draft')); return }
+      const initialInputRevision = inputRevision.current
       const span = action === 'chat' ? props.inputActions.captureInsertion() : undefined
       const controller = new AbortController()
       operations.current.add(controller)
@@ -175,7 +179,10 @@ export function apply(ctx: Context): void {
           }
           const note = [`${t(view.tag === 'Heads up' ? 'heads' : 'know')} · ${view.line}`, formatExplanation(blocks)].filter(Boolean).join('\n\n')
           const text = `${t('discuss')}\n\n${note.split('\n').map(line => `> ${line}`).join('\n')}\n\n`
-          if (!span || !props.inputActions.insertText(text, span)) { setMessage(t('changed')); return }
+          if (!span || initialInputRevision !== inputRevision.current || !props.inputActions.insertText(text, span)) {
+            setMessage(t('changed'))
+            return
+          }
           inserted = true
           next = await api({ sessionId: props.sessionId, viewId: view.id, action: 'chat-confirm' }, signal)
           if (next.accepted !== true && alive.current && revision.current === current) setMessage(t('inserted'))

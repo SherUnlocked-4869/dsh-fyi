@@ -50,7 +50,7 @@ npm pack
 Add the generated package to your Harness profile:
 
 ```sh
-dsh plugin --profile web add -w /absolute/path/dsh-fyi-0.5.0.tgz
+dsh plugin --profile web add -w /absolute/path/dsh-fyi-0.5.1.tgz
 ```
 
 Replace `web` with the target profile and use the absolute path to your local package. The `-w` flag allows pnpm to install in the profile's workspace root. Desktop users can use the plugin installer or bundled CLI. Restart the profile, then look for **Observation mode** and **Topic scope** in **Settings → FYI**. A prebuilt package needs no compilation. Git installs run `prepare` and may require build approval in pnpm 10 or later.
@@ -74,6 +74,8 @@ Start a task in a web or desktop session with a composer. The default first auto
 | Chat in main session | Inserts the note and displayed explanation into an idle composer with no draft or attachments. You still send the message. This does not mark the topic as understood |
 | Discuss note only | Inserts the short note when the original turn's context is no longer available |
 | Minimize / Dismiss | Minimize affects only the current UI. Dismiss opens feedback for 20 seconds or until the next turn |
+
+If you type, add an attachment, or enter command mode while “Chat in main session” or “Discuss note only” is pending, FYI leaves the composer untouched and keeps the note open. You can try again when the composer is idle and empty.
 
 On the first user input in a new turn, FYI moves earlier expanded, pending, failed, or reopened explanations to Read later. Obsolete requests are cancelled. An unopened note counts as ignored after two user inputs. Starting at the third consecutive ignore, FYI skips 1, 2, 4, 8, then up to 16 eligible opportunities. Acting on a note resets this delay.
 
@@ -115,7 +117,7 @@ FYI skips subagents, sessions with no visible client, concurrent checks, active 
 
 **Checks, explanations, and rewrites can incur additional usage.** Failed or cancelled checks that have started count even if no note appears. Each check or explanation can involve up to two generations. If the observer requests a tool, FYI returns a refusal and never executes the tool. Cancellation may not stop remote billing.
 
-The panel separates checks, manual checks, generations, and additional explanations. Token totals include only input and output reported by the provider. Missing reports are marked as unknown or partial. These figures cannot determine the exact bill.
+The panel separates checks, manual checks, generations, and additional explanations. When switching observer models cancels a running check, the first status response includes the cancellation and the number of generations already started. Token totals include only input and output reported by the provider. Missing reports are marked as unknown or partial. These figures cannot determine the exact bill.
 
 **An independently selected provider receives the full main-session request context**, including messages and tool information. Observation prompts also include the relevant topic history. Workspace separation controls which topics are appended. FYI stores no separate API keys and adds no telemetry or feedback uploads.
 

@@ -150,6 +150,54 @@ describe('观察策略和用量', () => {
     await reloaded.engine.control('s', 'resume')
     expect((await reloaded.step(19, 3)).status?.checks).toBe(1)
   })
+  it('切换观察模型后，首次独立查询和并发查询都包含取消计量', async () => {
+    const settings: Partial<Settings> = {}
+    const pending = Promise.withResolvers<string>()
+    const f = setup(settings, [], undefined, {
+      generate: async (_request, _prompt, _settings, _signal, meter) => {
+        meter('start')
+        meter({ inputTokens: 40, outputTokens: 5 })
+        return pending.promise
+      },
+    })
+    expect((await f.step(7)).status?.reason).toBe('checking')
+    Object.assign(settings, { modelMode: 'custom', provider: 'other', model: 'other' })
+    const [first, concurrent] = await Promise.all([f.read(), f.read()])
+    const expected = { checks: 1, reason: 'ready', usage: {
+      generations: 1, result: 'cancelled', reported: 1, input: 40, output: 5,
+    } }
+    expect(first.status).toMatchObject(expected)
+    expect(concurrent.status).toMatchObject(expected)
+    pending.resolve(note)
+    await f.flush()
+    expect((await f.read()).view).toBeUndefined()
+    expect(f.state().observations?.[0]?.usage).toEqual(first.status?.usage)
+    expect((await f.step(1, 2)).status).toMatchObject({ checks: 0, usage: { generations: 0 } })
+  })
+  it('同时取消两个会话的观察，已排队的查询各自保留已报告或缺失的用量', async () => {
+    const settings: Partial<Settings> = { modelMode: 'custom', provider: 'mock', model: 'a' }
+    const pending = Promise.withResolvers<string>()
+    const f = setup(settings, [], undefined, {
+      generate: async (snapshot, _prompt, _settings, _signal, meter) => {
+        meter('start')
+        if (snapshot.model === request.model) meter({ inputTokens: 12, outputTokens: 3 })
+        return pending.promise
+      },
+    })
+    await f.step(7)
+    f.engine.capture('other', 1, 7, { ...request, model: 'b' })
+    await f.flush()
+    const reads = [f.read(), f.read('other')]
+    settings.model = 'b'
+    f.engine.presenceUpdate('s', 'c', true, 'zh-CN')
+    const [first, second] = await Promise.all(reads)
+    expect(first.status?.usage).toMatchObject({ generations: 1, result: 'cancelled', reported: 1, input: 12, output: 3 })
+    expect(second.status?.usage).toMatchObject({ generations: 1, result: 'cancelled', reported: 0, input: 0, output: 0 })
+    pending.resolve(note)
+    await f.flush()
+    expect((await f.read()).status?.usage).toEqual(first.status?.usage)
+    expect((await f.read('other')).status?.usage).toEqual(second.status?.usage)
+  })
   it('静默取消在途检查，迟到数据不入库', async () => {
     const gate = Promise.withResolvers<string>()
     const f = setup({}, [], undefined, { generate: () => gate.promise })

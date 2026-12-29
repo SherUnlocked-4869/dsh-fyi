@@ -36,7 +36,7 @@ async function fixture(demo = false) {
   let actionGate: ReturnType<typeof gate> | undefined
   let pollGate: ReturnType<typeof gate> | undefined
   let holdPoll = false
-  let draft = ''
+  let input = { draft: '', attachmentIds: [] as string[], phase: 'plain' }
   let allowInsertion = true
   let inserted = ''
   let interval = 10_000
@@ -115,7 +115,7 @@ async function fixture(demo = false) {
   const card = createRoot(document.querySelector('#dock')!)
   const settings = createRoot(document.querySelector('#settings')!)
   const render = () => card.render(<><Toolbar sessionId="isolated-test" /><Card sessionId="isolated-test"
-    useInput={selector => useSyncExternalStore(() => () => {}, () => selector({ draft, attachmentIds: [], phase: 'plain' }))}
+    useInput={selector => useSyncExternalStore(() => () => {}, () => selector(input))}
     inputActions={{ captureInsertion: () => ({}), insertText: text => { if (!allowInsertion) return false; inserted = text; return true } }} /></>)
   render()
   settings.render(<SettingsPage />)
@@ -181,7 +181,7 @@ async function fixture(demo = false) {
     releaseAction: async () => { actionGate?.release(); await pause(); await pause() },
     holdPoll: async () => { holdPoll = true; pollGate = gate(); document.dispatchEvent(new Event('visibilitychange')); await pause() },
     releasePoll: async () => { holdPoll = false; pollGate?.release(); await pause(); await pause() },
-    draft: async value => { draft = value; render(); await pause() },
+    input: async (patch: Partial<typeof input>) => { input = { ...input, ...patch }; render(); await pause() },
     denyInsertion: () => { allowInsertion = false },
     inserted: () => inserted,
     unmount: () => card.unmount(),
@@ -372,9 +372,45 @@ const tests: [string, (f: Awaited<ReturnType<typeof fixture>>) => Promise<void>]
     assert(!document.querySelector('.dshysk-card'), '旧轮询复活了提醒')
   }],
   ['已有草稿不发起带回请求，也不覆盖输入', async f => {
-    await f.draft('保留用户草稿'); await f.click('带回主会话')
+    await f.input({ draft: '保留用户草稿' }); await f.click('带回主会话')
     assert(!f.requests.some(request => request.action && request.path === '/api/dsh-fyi'), '已有草稿仍请求带回')
     assert(!f.inserted(), '草稿被覆盖')
+  }],
+  ['已有纯附件不请求带回，移除后允许重试', async f => {
+    await f.input({ attachmentIds: ['image'] }); await f.click('带回主会话')
+    assert(!f.requests.some(request => request.action === 'chat'), '已有附件仍请求带回')
+    await f.input({ attachmentIds: [] }); await f.click('带回主会话')
+    assert(f.inserted().includes('隔离测试提醒。'), '移除附件后未恢复带回')
+  }],
+  ['带回请求期间新增纯附件，不写入也不撤卡，移除附件后可重试', async f => {
+    f.holdAction(); await f.click('带回主会话')
+    await f.input({ attachmentIds: ['image'] }); await f.releaseAction()
+    assert(!f.inserted(), '新增纯附件仍插入了提醒')
+    assert(!f.requests.some(request => request.action === 'chat-confirm'), '存在附件时仍确认带回')
+    assert(document.querySelector('.dshysk-card')?.textContent?.includes('输入已经变化'), '未保留提醒和输入变化提示')
+    await f.input({ attachmentIds: [] }); await f.click('带回主会话')
+    assert(f.inserted().includes('隔离测试提醒。'), '移除附件后无法重试')
+    assert(f.requests.filter(request => request.action === 'chat-confirm').length === 1, '重试确认次数异常')
+  }],
+  ['仅带回提醒也会拒绝请求期间新增的附件', async f => {
+    await f.refresh({ kind: 'offer', expanded: false, explanation: undefined }, false)
+    f.holdAction(); await f.click('仅带回提醒')
+    await f.input({ attachmentIds: ['image'] }); await f.releaseAction()
+    assert(!f.inserted() && document.querySelector('.dshysk-card'), '仅带回提醒未保护附件')
+    assert(!f.requests.some(request => request.action === 'chat-confirm'), '仅带回提醒误确认')
+  }],
+  ['等待时添加又移除附件，过期请求不能趁输入框空闲时写入', async f => {
+    f.holdAction(); await f.click('带回主会话')
+    await f.input({ attachmentIds: ['image'] }); await f.input({ attachmentIds: [] })
+    await f.releaseAction()
+    assert(!f.inserted() && document.querySelector('.dshysk-card'), '过期请求写入了草稿')
+    assert(!f.requests.some(request => request.action === 'chat-confirm'), '过期请求仍确认带回')
+  }],
+  ['等待期间输入框进入命令状态，不向命令插入草稿', async f => {
+    f.holdAction(); await f.click('带回主会话')
+    await f.input({ phase: 'claimed' }); await f.releaseAction()
+    assert(!f.inserted(), '输入框不再处于普通状态时仍写入')
+    assert(!f.requests.some(request => request.action === 'chat-confirm'), '非普通状态仍确认带回')
   }],
   ['输入在请求期间变化时 CAS 拒绝，不确认带回', async f => {
     f.holdAction(); await f.click('带回主会话'); f.denyInsertion(); await f.releaseAction()
