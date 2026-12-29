@@ -164,6 +164,7 @@ export const styles = `
 .dshysk-select-wrap { position: relative; min-width: 0; }
 .dshysk-settings select {
   appearance: none;
+  color-scheme: inherit;
   width: 100%;
   min-width: 0;
   height: 36px;
@@ -176,6 +177,11 @@ export const styles = `
   font-size: 13px;
   text-overflow: ellipsis;
   cursor: pointer;
+}
+/* 原生弹出列表有独立背景，不能把控件的半透明底色叠在系统默认的白底上。 */
+.dshysk-settings select :is(option, optgroup) {
+  background-color: var(--dsw-alias-bg-layer-2, Canvas);
+  color: var(--dsw-alias-label-primary, CanvasText);
 }
 .dshysk-select-chevron { position: absolute; right: 10px; top: 10px; width: 16px; height: 16px; pointer-events: none; opacity: .6; }
 .dshysk-select-chevron path, .dshysk-refresh path { fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }

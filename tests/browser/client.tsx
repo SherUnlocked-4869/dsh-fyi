@@ -44,12 +44,16 @@ async function fixture(demo = false) {
   let later: View[] = []
   let muted = false
   let paused = false
+  let reminders = 1
+  const atReminderLimit = () => !demo && formState.value.maxRemindersPerTurn > 0 && reminders >= formState.value.maxRemindersPerTurn
   const response = () => ({
     enabled: formState.value.enabled, pollIntervalMs: interval, canExplain, ...(view ? { view: structuredClone(view) } : {}),
     later: later.map(({ id, line }) => ({ id, line })),
-    status: { turn: demo && !view ? 2 : 1, step: 7, next: !view && !paused && !muted ? 13 : undefined,
-      reason: paused ? 'paused' : muted ? 'muted' : view ? 'active' : 'ready',
-      paused, muted, scope: 'global', checks: 1, manual: 0, skip: 0, canManual: !view && !muted && !paused, canRewrite: canExplain,
+    status: { turn: demo && !view ? 2 : 1, step: 7, next: !view && !paused && !muted && !atReminderLimit() ? 13 : undefined,
+      reason: paused ? 'paused' : muted ? 'muted' : view ? 'active' : atReminderLimit() ? 'offered' : 'ready',
+      reminders: demo && !view ? 0 : reminders, maxRemindersPerTurn: formState.value.maxRemindersPerTurn,
+      maxChecksPerTurn: formState.value.maxChecksPerTurn, checks: reminders, manual: reminders - 1,
+      paused, muted, scope: 'global', skip: 0, canManual: !view && !muted && !paused && !atReminderLimit(), canRewrite: canExplain,
       usage: { input: 4500, output: 36, generations: 2, explanations: demo && !view ? 0 : 1, reported: 1,
         result: demo && !view ? 'none' : 'offered', lastAt: 12345678 } },
   })
@@ -77,7 +81,10 @@ async function fixture(demo = false) {
     if (body.control) {
       paused = body.control === 'pause'
       muted = body.control === 'mute'
-      if (body.control === 'manual') view = { id: 'manual-result', kind: 'offer', tag: 'Heads up', line: '手动观察结果。', shownAt: 0, promptsSurvived: 0, expanded: false }
+      if (body.control === 'manual') {
+        reminders++
+        view = { id: 'manual-result', kind: 'offer', tag: 'Heads up', line: '手动观察结果。', shownAt: 0, promptsSurvived: 0, expanded: false }
+      }
       return Response.json({ ...response(), accepted: true })
     }
     const state = response()
@@ -190,10 +197,12 @@ async function fixture(demo = false) {
 }
 const tests: [string, (f: Awaited<ReturnType<typeof fixture>>) => Promise<void>][] = [
   ['工具栏查看计量、暂停、恢复和静默，手动观察使用当前轮次', async f => {
+    await f.preset('maxRemindersPerTurn', '0')
     await f.click('已了解')
     await f.panel()
     const content = () => document.querySelector('.dshysk-panel')?.textContent
     assert(content()?.includes('部分用量') && content()?.includes('4,500'), '未显示部分用量')
+    assert(content()?.includes('本轮提醒1 / 不限'), '未显示不限提醒')
     await f.click('本轮暂停')
     assert(content()?.includes('本轮已暂停'), '没有暂停')
     await f.click('恢复观察')
@@ -295,6 +304,27 @@ const tests: [string, (f: Awaited<ReturnType<typeof fixture>>) => Promise<void>]
     await f.click('仅带回提醒')
     assert(f.inserted().includes('隔离测试提醒。'), '没有带回提醒')
   }],
+  ['深浅主题切换时，所有下拉选项和模型分组使用配套的不透明底色和文字色', async () => {
+    const settings = document.querySelector<HTMLElement>('.dshysk-settings')!
+    const selects = settings.querySelectorAll('select')
+    assert(selects.length >= 8 && settings.querySelector('optgroup'), '缺少下拉框或模型分组')
+    for (const [scheme, surface, label] of [
+      ['dark', 'rgb(44, 44, 46)', 'rgb(249, 250, 251)'],
+      ['light', 'rgb(255, 255, 255)', 'rgb(15, 17, 21)'],
+    ]) {
+      settings.style.colorScheme = scheme
+      settings.style.setProperty('--dsw-alias-bg-layer-2', surface)
+      settings.style.setProperty('--dsw-alias-label-primary', label)
+      for (const select of selects) {
+        assert(getComputedStyle(select).colorScheme === scheme, select.id + ' 未跟随主题')
+        assert(select.options.length > 0, select.id + ' 缺少选项')
+        for (const item of select.querySelectorAll('option, optgroup')) {
+          const style = getComputedStyle(item)
+          assert(style.color === label && style.backgroundColor === surface, scheme + ' 下拉配色不匹配 ' + select.id)
+        }
+      }
+    }
+  }],
   ['步长预设和自定义整数自动保存；无效值不保存', async f => {
     await f.preset('checkEvery', '12')
     assert(f.settings().checkEvery === 12, '预设没有保存')
@@ -317,6 +347,41 @@ const tests: [string, (f: Awaited<ReturnType<typeof fixture>>) => Promise<void>]
     f.failSave(); await f.preset('maxChecksPerTurn', '1')
     assert(f.settings().maxChecksPerTurn === 0, '失败仍改变配置')
     assert(document.querySelector('#settings')?.textContent?.includes('设置未保存'), '缺少保存失败提示')
+  }],
+  ['观察状态展示两项独立上限，已达提醒上限时停用手动观察', async f => {
+    await f.click('已了解')
+    await f.panel()
+    const panel = document.querySelector('.dshysk-panel')!
+    assert(panel.textContent?.includes('本轮检查1 / 不限') && panel.textContent?.includes('本轮提醒1 / 1'), '检查和提醒次数不清晰')
+    assert(panel.textContent?.includes('已达本轮提醒上限') && !panel.textContent?.includes('下次检查'), '上限原因不明确')
+    assert(panel.querySelector<HTMLButtonElement>('button.dshysk-primary')?.disabled, '达到提醒上限仍能手动观察')
+    await f.preset('maxRemindersPerTurn', '2')
+    await f.refresh()
+    assert(panel.textContent?.includes('本轮提醒1 / 2') && panel.textContent?.includes('下次检查'), '调高提醒上限后未恢复')
+    assert(!panel.querySelector<HTMLButtonElement>('button.dshysk-primary')?.disabled, '未恢复手动观察')
+  }],
+  ['提醒上限可不限、预设和自定义，非法值或保存失败不改设置', async f => {
+    const field = 'maxRemindersPerTurn'
+    const menu = document.querySelector<HTMLSelectElement>('select[id$="-maxRemindersPerTurn"]')!
+    assert(menu.labels?.[0].textContent === '每轮提醒次数上限' && menu.value === '1', '缺少默认的每轮一条')
+    await f.preset('maxChecksPerTurn', '5')
+    for (const n of [2, 3, 5, 1, 0]) {
+      await f.preset(field, String(n))
+      assert(f.settings()[field] === n && f.settings().maxChecksPerTurn === 5, '提醒次数与检查上限未独立保存')
+    }
+    await f.preset(field, 'custom')
+    for (const value of ['-1', '1.5', '', '9007199254740992']) {
+      await f.number(field, value)
+      assert(f.settings()[field] === 0 && document.querySelector('[aria-invalid="true"]'), '无效提醒上限被保存')
+    }
+    await f.number(field, '7')
+    assert(f.settings()[field] === 7, '自定义上限未保存')
+    await f.preset('schedule', 'manual')
+    assert(menu.isConnected, '仅手动模式缺少提醒上限')
+    f.failSave()
+    await f.preset(field, '0')
+    assert(f.settings()[field] === 7 && menu.value === 'custom', '失败后未还原自定义上限')
+    assert(menu.closest('.dshysk-setting-row')?.querySelector('[role="alert"]'), '保存失败未提示')
   }],
   ['主题列表展示原文；取消不清空，确认只清空所选列表', async f => {
     const summary = document.querySelector<HTMLDetailsElement>('.dshysk-topic-row details')!
@@ -343,6 +408,8 @@ const tests: [string, (f: Awaited<ReturnType<typeof fixture>>) => Promise<void>]
     const container = document.querySelector<HTMLElement>('#settings')!
     container.style.maxWidth = '320px'
     assert(container.textContent?.includes('Observation interval') && container.textContent?.includes('Topic history'), '英文文案缺失')
+    const menu = container.querySelector<HTMLSelectElement>('select[id$="-maxRemindersPerTurn"]')!
+    assert(menu.labels?.[0].textContent === 'Notes per turn' && menu.options[1].text === '1 note' && menu.options[2].text === '2 notes', '英文提醒上限缺失')
     assert(container.scrollWidth <= container.clientWidth, '窄屏横向溢出')
     container.style.maxWidth = ''
   }],

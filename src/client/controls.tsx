@@ -68,6 +68,8 @@ export function Panel({ state, busy, language, close, control, saved, message, o
   const status = state?.status
   const usage = status?.usage
   const number = (value: number) => value.toLocaleString(language)
+  const count = (used: number, limit?: number) => limit === undefined
+    ? number(used) : `${number(used)} / ${limit === 0 ? t('unlimited') : number(limit)}`
   const restoreBlocked = !!state?.view || status?.reason === 'checking'
   return <aside aria-label={t('panel')} className="dshysk-card dshysk-panel" onKeyDown={event => {
     if (event.key === 'Escape') { event.stopPropagation(); close() }
@@ -95,7 +97,8 @@ export function Panel({ state, busy, language, close, control, saved, message, o
           {usage.lastAt !== undefined && <div className="dshysk-metric"><span>{t('lastAt')}</span><span>
             {new Date(usage.lastAt).toLocaleTimeString(language)}{usage.result && ' · ' + t(results[usage.result])}
           </span></div>}
-          <div className="dshysk-metric"><span>{t('totalChecks')}</span><span>{status.checks} · {t('manualChecks')} {status.manual}</span></div>
+          <div className="dshysk-metric"><span>{t('totalChecks')}</span><span>{count(status.checks, status.maxChecksPerTurn)} · {t('manualChecks')} {status.manual}</span></div>
+          {status.reminders !== undefined && <div className="dshysk-metric"><span>{t('totalReminders')}</span><span>{count(status.reminders, status.maxRemindersPerTurn)}</span></div>}
           <div className="dshysk-metric"><span>{t('calls')}</span><span>{usage.generations} · {t('explanations')} {usage.explanations}</span></div>
           <div className="dshysk-metric"><span>Token</span><span>{!usage.generations ? t('noUsage') : !usage.reported ? t('unknownUsage')
             : [t('tokensIn') + ' ' + number(usage.input), t('tokensOut') + ' ' + number(usage.output),

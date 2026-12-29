@@ -50,10 +50,10 @@ npm pack
 Add the generated package to your Harness profile:
 
 ```sh
-dsh plugin --profile web add -w /absolute/path/dsh-fyi-0.5.1.tgz
+dsh plugin --profile web add -w /absolute/path/dsh-fyi-0.6.0.tgz
 ```
 
-Replace `web` with the target profile and use the absolute path to your local package. The `-w` flag allows pnpm to install in the profile's workspace root. Desktop users can use the plugin installer or bundled CLI. Restart the profile, then look for **Observation mode** and **Topic scope** in **Settings → FYI**. A prebuilt package needs no compilation. Git installs run `prepare` and may require build approval in pnpm 10 or later.
+Replace `web` with the target profile and use the absolute path to your local package. The `-w` flag allows pnpm to install in the profile's workspace root. Desktop users can use the plugin installer or bundled CLI. Restart the profile, then look for **Notes per turn** in **Settings → FYI**. A prebuilt package needs no compilation. Git installs run `prepare` and may require build approval in pnpm 10 or later.
 
 ### Upgrading
 
@@ -61,11 +61,11 @@ FYI and `dsh-you-should-know` use the same `you_should_know` storage domain. Ena
 
 ## Usage
 
-Start a task in a web or desktop session with a composer. The default first automatic check is at model step 7. For shorter tasks, use **FYI → Check now** after the first model step begins. At most one new note appears per turn.
+Start a task in a web or desktop session with a composer. The default first automatic check is at model step 7. For shorter tasks, use **FYI → Check now** after the first model step begins. By default, FYI shows at most one new note per turn. You can change this in settings.
 
 | Control | What it does |
 | --- | --- |
-| FYI → Observation status | Shows the current step, why a check is waiting or skipped, the next opportunity, the latest result, and usage for the turn |
+| FYI → Observation status | Shows the current step, why a check is waiting or skipped, the next opportunity, the latest result, checks and notes against their limits, and usage for the turn |
 | Pause this turn / Mute this session | Cancels an active check and stops new observations for this session. A pause lifts on the next turn. A mute lasts across turns. Resume at any time |
 | View source | Expands a uniquely matched excerpt from a user message, assistant reply, or tool result. Without a reliable match, FYI shows only the observation location |
 | Learn more → More options | Reuses an available explanation. Simplify, Give an example, and Go deeper each make another request. An unsuccessful rewrite keeps the previous explanation |
@@ -81,7 +81,7 @@ On the first user input in a new turn, FYI moves earlier expanded, pending, fail
 
 ## Settings
 
-Changes under **Settings → FYI** save automatically.
+Changes under **Settings → FYI** save automatically. Dropdown menus follow the light or dark theme in Harness.
 
 | Setting | Default | Options |
 | --- | --- | --- |
@@ -92,6 +92,11 @@ Changes under **Settings → FYI** save automatically.
 | Topic scope | Separate by workspace | Global is also available. The session working directory defines the workspace. Sessions without a directory stay separate |
 | Observation interval | 6 model steps | 6, 12, 18, or a custom positive integer. Tool calls do not count as steps |
 | Checks per turn | Unlimited (0) | Unlimited, 1, 3, 5, or a custom non-negative integer. Automatic and manual checks share the limit. Extra explanations are counted separately |
+| Notes per turn | 1 note | Unlimited, 1, 2, 3, 5, or a custom non-negative integer. Zero means unlimited. Only new notes count |
+
+For multiple notes during a long turn, set **Notes per turn** to 3 or Unlimited. Finish the current note to allow another check at the next opportunity. Reopening a saved note or asking for an explanation does not use a note slot.
+
+Reaching either limit stops both manual and automatic checks. Changing a limit keeps the current counts. They reset on the next turn.
 
 <details>
 <summary>Preview the settings page</summary>
@@ -111,13 +116,13 @@ With the default interval of six, consecutive quiet or duplicate results produce
 | Adaptive interval | Steps 7, 19, 43, 91 | Doubles the interval after quiet results, up to eight times the base interval. Resets each turn |
 | Manual only | None | Checks only when requested. Ending a turn never adds a check |
 
-FYI skips subagents, sessions with no visible client, concurrent checks, active notes, and turns that have reached their limit. A manual check can run before the next scheduled step. Pauses, mutes, open notes, the per-turn limit, and the one-note rule still apply. Hidden pages report that they have left, stop polling, and refresh immediately on return.
+FYI skips subagents, sessions with no visible client, concurrent checks, active notes, and turns that have reached their limit. A manual check can run before the next scheduled step. Pauses, mutes, open notes, and both per-turn limits still apply. Hidden pages report that they have left, stop polling, and refresh immediately on return.
 
 ## Usage and data
 
 **Checks, explanations, and rewrites can incur additional usage.** Failed or cancelled checks that have started count even if no note appears. Each check or explanation can involve up to two generations. If the observer requests a tool, FYI returns a refusal and never executes the tool. Cancellation may not stop remote billing.
 
-The panel separates checks, manual checks, generations, and additional explanations. When switching observer models cancels a running check, the first status response includes the cancellation and the number of generations already started. Token totals include only input and output reported by the provider. Missing reports are marked as unknown or partial. These figures cannot determine the exact bill.
+The panel shows check and note counts alongside their limits. It also lists manual checks, generations, and additional explanations. When switching observer models cancels a running check, the first status response includes the cancellation and the number of generations already started. Token totals include only input and output reported by the provider. Missing reports are marked as unknown or partial. These figures cannot determine the exact bill.
 
 **An independently selected provider receives the full main-session request context**, including messages and tool information. Observation prompts also include the relevant topic history. Workspace separation controls which topics are appended. FYI stores no separate API keys and adds no telemetry or feedback uploads.
 

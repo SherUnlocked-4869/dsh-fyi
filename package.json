@@ -1,6 +1,6 @@
 {
   "name": "dsh-fyi",
-  "version": "0.5.1",
+  "version": "0.6.0",
   "description": "FYI：在 DeepSeek Harness 任务中提醒用户理解重要事实和方案取舍。",
   "type": "module",
   "license": "MIT",

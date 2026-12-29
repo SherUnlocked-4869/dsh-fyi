@@ -213,7 +213,7 @@ describe('检查机会和旁路任务', () => {
     resolve(response)
     await f.flush()
   })
-  it('同轮最多展示一次，已展示主题在另一个会话中去重', async () => {
+  it('默认同轮最多展示一次，已展示主题在另一个会话中去重', async () => {
     const f = await fixture()
     const view = await f.offer()
     await f.engine.action('s', view.id, 'known')

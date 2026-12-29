@@ -53,7 +53,7 @@ export const scopeSchema = z.object({ id: z.string(), label: z.string() })
 export type Scope = z.infer<typeof scopeSchema>
 export const observationSchema = z.object({
   id: z.string(), turn: z.number(), checks: z.number().int().nonnegative(),
-  manual: z.number().optional(), offered: z.boolean().optional(),
+  manual: z.number().optional(), reminders: z.number().int().nonnegative().optional(), offered: z.boolean().optional(),
   lastStep: z.number().optional(), emptyStreak: z.number().optional(),
   usage: usageSchema.optional(),
 })
@@ -69,6 +69,22 @@ export const stateSchema = topicsSchema.extend({
 })
 export type State = z.infer<typeof stateSchema>
 export const emptyState = (): State => ({ seen: [], known: [], sessions: [], observations: [], ignored: 0, skip: 0 })
+
+// 旧版可能只在会话或观察记录中标记已展示。两个标记代表同一条提醒。
+export function restoreObservations(state: State): Observation[] {
+  const sessions = new Map(state.sessions.map(session => [session.id, session]))
+  const observations = (state.observations ?? []).map(row => {
+    const session = sessions.get(row.id)
+    sessions.delete(row.id)
+    return { ...row, reminders: row.reminders ?? Number(row.offered || session?.offeredTurn === row.turn) }
+  })
+  for (const session of sessions.values()) {
+    const turn = session.observationTurn ?? session.offeredTurn
+    if (turn !== undefined) observations.push({ id: session.id, turn, checks: session.observationChecks ?? 0,
+      reminders: Number(session.offeredTurn === turn) })
+  }
+  return observations
+}
 
 export function backoff(ignored: number): number {
   return ignored < 3 ? 0 : 2 ** Math.min(ignored - 3, 4)

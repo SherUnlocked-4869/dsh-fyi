@@ -38,6 +38,116 @@ function setup(settings: Partial<Settings> = {}, replies: string[] = [], initial
   return { engine, step, flush, read, state: () => saved, prompts }
 }
 
+describe('每轮提醒次数上限', () => {
+  const second = 'learn: 订单表中没有去重约束。'
+  const third = 'learn: 导入进度保存在本机。'
+  it('只计新提醒，等待当前卡片处理后才继续，手动与自动共享上限', async () => {
+    const f = setup({ maxRemindersPerTurn: 2 }, [note, 'learn: none', note, '格式错误', second, third])
+    const first = (await f.step(7)).view!
+    expect((await f.step(13)).status).toMatchObject({ reason: 'active', checks: 1, reminders: 1, canManual: false })
+    expect(await f.engine.control('s', 'manual')).toBe(false)
+    await f.engine.action('s', first.id, 'later')
+    await f.engine.action('s', first.id, 'restore')
+    await f.engine.action('s', first.id, 'expand')
+    await f.engine.action('s', first.id, 'known')
+    expect((await f.read()).status).toMatchObject({ reason: 'ready', reminders: 1, next: 19, canManual: true })
+    for (const step of [19, 25, 31]) expect((await f.step(step)).status?.reminders).toBe(1)
+    expect(await f.engine.control('s', 'manual')).toBe(true)
+    await f.flush()
+    const another = (await f.read()).view!
+    expect(another.line).toBe('订单表中没有去重约束。')
+    await f.engine.action('s', another.id, 'known')
+    expect((await f.step(37)).status).toMatchObject({ reason: 'offered', checks: 5, manual: 1, reminders: 2,
+      maxRemindersPerTurn: 2, maxChecksPerTurn: 0, canManual: false })
+    expect(await f.engine.control('s', 'manual')).toBe(false)
+    expect(f.prompts).toHaveLength(5)
+    expect((await f.step(7, 2)).status).toMatchObject({ checks: 1, reminders: 1, reason: 'active' })
+  })
+  it('不限提醒时可连续展示，检查上限仍会阻止后续请求', async () => {
+    const f = setup({ maxRemindersPerTurn: 0, maxChecksPerTurn: 3 }, [note, second, third])
+    for (const step of [7, 13, 19]) {
+      const view = (await f.step(step)).view!
+      await f.engine.action('s', view.id, 'known')
+    }
+    expect((await f.step(25)).status).toMatchObject({ reason: 'limit', checks: 3, reminders: 3,
+      maxRemindersPerTurn: 0, maxChecksPerTurn: 3, canManual: false })
+    expect(await f.engine.control('s', 'manual')).toBe(false)
+    expect(f.prompts).toHaveLength(3)
+  })
+  it('本轮改限即时生效，重载保持累计值，其他会话独立计数', async () => {
+    const config = { maxRemindersPerTurn: 1 }
+    const f = setup(config, [note, second])
+    const first = (await f.step(7)).view!
+    await f.engine.action('s', first.id, 'known')
+    expect((await f.step(13)).status?.reason).toBe('offered')
+    config.maxRemindersPerTurn = 0
+    expect((await f.read()).status?.canManual).toBe(true)
+    const another = (await f.step(19)).view!
+    await f.engine.action('s', another.id, 'known')
+    config.maxRemindersPerTurn = 1
+    expect((await f.read()).status).toMatchObject({ reason: 'offered', reminders: 2 })
+    const restored = setup({ maxRemindersPerTurn: 2 }, [third], f.state())
+    expect((await restored.step(25)).status).toMatchObject({ reason: 'offered', reminders: 2, checks: 2 })
+    expect((await restored.step(7, 1, 'other')).status).toMatchObject({ reason: 'active', reminders: 1 })
+  })
+  it('旧版展示标记折算成一条，不与会话标记重复计数', async () => {
+    for (const old of [
+      { sessions: [{ id: 's', offeredTurn: 1 }] },
+      { observations: [{ id: 's', turn: 1, checks: 2, offered: true }] },
+      { sessions: [{ id: 's', offeredTurn: 1 }], observations: [{ id: 's', turn: 1, checks: 2, offered: true }] },
+    ]) {
+      const f = setup({ maxRemindersPerTurn: 2 }, [note], { ...emptyState(), ...old })
+      expect((await f.step(6)).status).toMatchObject({ reminders: 1, canManual: true })
+      const view = (await f.step(7)).view!
+      await f.engine.action('s', view.id, 'known')
+      expect((await f.step(13)).status).toMatchObject({ reminders: 2, reason: 'offered' })
+    }
+  })
+  it('智能间隔在展示新提醒后恢复基础步长', async () => {
+    const f = setup({ schedule: 'adaptive', maxRemindersPerTurn: 0 }, ['learn: none', note, second])
+    expect((await f.step(7)).status?.next).toBe(19)
+    const first = (await f.step(19)).view!
+    await f.engine.action('s', first.id, 'known')
+    expect((await f.read()).status?.next).toBe(25)
+    expect((await f.step(25)).status?.reminders).toBe(2)
+  })
+  it('反馈期间不覆盖当前卡片，超时后才显示下一条，会话销毁后不恢复旧计数', async () => {
+    let now = 0
+    const f = setup({ maxRemindersPerTurn: 2, presenceLeaseMs: 60_000 }, [note, second], undefined, { now: () => now })
+    const first = (await f.step(7)).view!
+    await f.engine.action('s', first.id, 'dismiss')
+    expect((await f.step(13)).view?.kind).toBe('asked')
+    expect(await f.engine.control('s', 'manual')).toBe(false)
+    now += 20_001
+    expect((await f.read()).status).toMatchObject({ reason: 'ready', reminders: 1 })
+    expect((await f.step(19)).status).toMatchObject({ reason: 'active', reminders: 2 })
+    f.engine.endSession('s')
+    await f.flush()
+    const fresh = setup({}, [third], f.state())
+    expect((await fresh.step(1)).status).toMatchObject({ checks: 0, reminders: 0, canManual: true })
+    expect((await fresh.step(7)).status?.reminders).toBe(1)
+  })
+  it('调低上限时不接受迟到的观察结果，恢复后并发手动请求只占一条', async () => {
+    const settings = { maxRemindersPerTurn: 2 }
+    const pending = Promise.withResolvers<string>()
+    const generate = vi.fn().mockResolvedValueOnce(note).mockReturnValueOnce(pending.promise).mockResolvedValueOnce(third)
+    const f = setup(settings, [], undefined, { generate })
+    const first = (await f.step(7)).view!
+    await f.engine.action('s', first.id, 'known')
+    expect((await f.step(13)).status?.reason).toBe('checking')
+    settings.maxRemindersPerTurn = 1
+    expect((await f.read()).status).toMatchObject({ reason: 'offered', checks: 2, reminders: 1, usage: { result: 'cancelled' } })
+    pending.resolve(second)
+    await f.flush()
+    expect((await f.read()).view).toBeUndefined()
+    settings.maxRemindersPerTurn = 2
+    const attempts = await Promise.all([f.engine.control('s', 'manual'), f.engine.control('s', 'manual')])
+    await f.flush()
+    expect(attempts.filter(Boolean)).toHaveLength(1)
+    expect((await f.read()).status).toMatchObject({ checks: 3, reminders: 2, manual: 1 })
+  })
+})
+
 describe('观察策略和用量', () => {
   it('智能模式仅在无提醒后延长，跨重载且新轮重置', async () => {
     const f = setup({ schedule: 'adaptive' })

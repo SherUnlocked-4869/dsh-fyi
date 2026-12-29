@@ -3,9 +3,9 @@ import type { GenerateOptions } from '@deepseek-ai/dsh-llm'
 import { languageOf, type Language, type Settings } from '../core/config.js'
 import { limitExplanation, parseExplanation, parseProposal } from '../core/parser.js'
 import { explanationPrompt, observerPrompt } from '../core/prompts.js'
-import { archive, backoff, interrupted, replaceSession, topicKey, type ExplanationStyle, type Observation, type Scope,
+import { archive, backoff, interrupted, replaceSession, restoreObservations, topicKey, type ExplanationStyle, type Observation, type Scope,
   type SessionState, type State, type TopicList, type Topics, type View } from '../core/state.js'
-import { dueStep, emptyUsage, nextStep, type Control, type Status, type Usage } from '../core/observation.js'
+import { dueStep, emptyUsage, nextStep, reachedLimit, type Control, type Status, type Usage } from '../core/observation.js'
 import { excerpt, locateSource, type Frame } from './references.js'
 import { history, lists, record, replaceLists } from './topics.js'
 import type { Meter } from './generate.js'
@@ -55,12 +55,8 @@ export class Engine {
   private generation = 0
   private closed = false
   constructor(private state: State, private ports: Ports) {
-    // 兼容旧状态；检查计数独立保存，不随最多 32 条提醒视图一起淘汰。
-    const observations: Observation[] = state.observations ?? state.sessions.flatMap(session =>
-      session.observationTurn !== undefined ? [{ id: session.id, turn: session.observationTurn, checks: session.observationChecks ?? 0 }] : [])
-    const offered = new Map(state.sessions.map(session => [session.id, session.offeredTurn]))
-    this.state = { ...state, observations: observations.map(row =>
-      offered.get(row.id) === row.turn ? { ...row, offered: true } : row) }
+    // 检查和提醒计数独立保存，不随最多 32 条提醒视图一起淘汰。
+    this.state = { ...state, observations: restoreObservations(state) }
     this.settingsKey = JSON.stringify(ports.settings())
     for (const session of state.sessions) if (session.view?.kind === 'asked') this.armFeedback(session.id, session.view)
   }
@@ -247,16 +243,15 @@ export class Engine {
     const skip = scope.id === 'global' ? this.state.skip : session.skip ?? 0
     // 插件刚重载、尚未收到新步骤时保留上一次统计，不把历史轮次当成本轮操作目标。
     const observation = frame ? this.observation(id, frame.turn) : this.state.observations?.find(item => item.id === id)
-    const checks = observation?.checks ?? 0
     const job = this.jobs.get(id)
     const usage = job && job.turn === frame?.turn ? job.usage : observation?.usage ?? emptyUsage()
     const reason = muted ? 'muted' : paused ? 'paused' : job ? job.purpose === 'observation' ? 'checking' : 'explaining'
       : session.view ? 'active' : !frame ? 'waiting'
-      : observation?.offered || session.offeredTurn === frame.turn ? 'offered'
-      : settings.maxChecksPerTurn > 0 && checks >= settings.maxChecksPerTurn ? 'limit'
-      : settings.schedule === 'manual' ? 'manual' : skip ? 'backoff' : 'ready'
+      : reachedLimit(settings, observation) ?? (settings.schedule === 'manual' ? 'manual' : skip ? 'backoff' : 'ready')
     return {
-      ...frame, checks, manual: observation?.manual ?? 0, usage: { ...usage }, reason, paused, muted, skip, scope: scope.id,
+      ...frame, checks: observation?.checks ?? 0, manual: observation?.manual ?? 0, reminders: observation?.reminders ?? 0,
+      maxChecksPerTurn: settings.maxChecksPerTurn, maxRemindersPerTurn: settings.maxRemindersPerTurn,
+      usage: { ...usage }, reason, paused, muted, skip, scope: scope.id,
       next: frame && ['ready', 'backoff'].includes(reason) ? nextStep(settings, frame.step, observation) : undefined,
       canManual: settings.enabled && ['ready', 'backoff', 'manual'].includes(reason),
       canRewrite: !!session.view && !!this.source(id, session.view) && !job,
@@ -309,11 +304,10 @@ export class Engine {
     const { turn, step, options } = snapshot
     const observation = this.observation(id, turn)
     const session = this.session(id)
-    if (this.frames.get(id)?.turn !== turn || this.jobs.has(id) || session.view || session.offeredTurn === turn || observation?.offered) return false
+    if (this.frames.get(id)?.turn !== turn || this.jobs.has(id) || session.view || reachedLimit(settings, observation)) return false
     const control = this.state.controls?.find(item => item.id === id)
     if (control?.muted || control?.pausedTurn === turn) return false
     const checks = observation?.checks ?? 0
-    if (settings.maxChecksPerTurn > 0 && checks >= settings.maxChecksPerTurn) return false
     const scope = this.scope(id)
     if (!manual) {
       if (settings.schedule === 'manual' || step <= 1) return false
@@ -354,7 +348,8 @@ export class Engine {
       }
       const reference = locateSource(options.messages, proposal.quote, message => this.ports.frame?.(id, message))
       usage.result = 'offered'
-      const next = record(this.updateObservation({ ...row, offered: true, usage: { ...usage } }), scope, 'seen', proposal.line)
+      const next = record(this.updateObservation({ ...row, reminders: (row.reminders ?? 0) + 1,
+        emptyStreak: manual ? row.emptyStreak : 0, usage: { ...usage } }), scope, 'seen', proposal.line)
       const view: View = { id: randomUUID(), kind: 'offer', line: proposal.line, tag: proposal.tag,
         explanation: proposal.explanation, shownAt: this.ports.now(), promptsSurvived: 0, expanded: false,
         language, turn, step, reference, scope: scope.id }
@@ -569,8 +564,10 @@ export class Engine {
       const session = this.session(id)
       const next = { ...this.state, observations: this.state.observations!.filter(item => item.id !== id),
         controls: this.state.controls?.filter(item => item.id !== id) }
-      if (session.view) await this.commit(replaceSession(next, { ...session, view: undefined }, this.ports.now()))
-      else if (next.observations.length !== this.state.observations!.length || next.controls?.length !== this.state.controls?.length) await this.commit(next)
+      if (session.view || session.offeredTurn !== undefined || session.observationTurn !== undefined) {
+        await this.commit(replaceSession(next, { ...session, view: undefined, offeredTurn: undefined,
+          observationTurn: undefined, observationChecks: undefined }, this.ports.now()))
+      } else if (next.observations.length !== this.state.observations!.length || next.controls?.length !== this.state.controls?.length) await this.commit(next)
     })
   }
 

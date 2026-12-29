@@ -266,12 +266,14 @@ export function apply(ctx: Context): void {
   const Dock = (props: PropsRuntime<'conversation.input.dock'>) => <Card key={props.sessionId} {...props} />
 
   const NumberSetting = (props: { id: string; label: string; value: number; minimum: number; presets: number[];
-    unit: CopyKey; language: Language; busy: boolean; save: (value: number) => void }) => {
+    unit: 'steps' | 'checks' | 'notes'; language: Language; busy: boolean; save: (value: number) => void }) => {
     const t = (key: CopyKey) => copy(props.language, key)
-    const [custom, setCustom] = useState(!props.presets.includes(props.value))
+    const singular = { steps: 'step', checks: 'check', notes: 'note' } as const
+    const [editing, setEditing] = useState(false)
+    const custom = editing || !props.presets.includes(props.value)
     const [draft, setDraft] = useState(String(props.value))
     const [invalid, setInvalid] = useState(false)
-    useEffect(() => { setDraft(String(props.value)); setInvalid(false); setCustom(!props.presets.includes(props.value)) }, [props.value])
+    useEffect(() => { setDraft(String(props.value)); setInvalid(false); setEditing(false) }, [props.value])
     const commit = () => {
       const value = draft.trim() ? Number(draft) : NaN
       if (!Number.isSafeInteger(value) || value < props.minimum) { setInvalid(true); return }
@@ -283,10 +285,13 @@ export function apply(ctx: Context): void {
         <select id={props.id} aria-describedby={`${props.id}-description`} value={custom ? 'custom' : props.value} disabled={props.busy} onChange={event => {
           const next = event.target.value
           setInvalid(false)
-          setCustom(next === 'custom')
-          if (next !== 'custom') props.save(Number(next))
+          setEditing(next === 'custom')
+          if (next !== 'custom') {
+            setDraft(String(props.value))
+            props.save(Number(next))
+          }
         }}>
-          {props.presets.map(value => <option key={value} value={value}>{value === 0 ? t('unlimited') : `${value} ${t(value === 1 && props.unit === 'checks' ? 'check' : props.unit)}`}</option>)}
+          {props.presets.map(value => <option key={value} value={value}>{value === 0 ? t('unlimited') : `${value} ${t(value === 1 ? singular[props.unit] : props.unit)}`}</option>)}
           <option value="custom">{t('custom')}</option>
         </select>
         <svg className="dshysk-select-chevron" aria-hidden="true" viewBox="0 0 16 16"><path d="m4 6 4 4 4-4" /></svg>
@@ -533,6 +538,7 @@ export function apply(ctx: Context): void {
         {([
           { field: 'checkEvery', label: 'interval', hint: 'intervalHint', minimum: 1, presets: [6, 12, 18], unit: 'steps' },
           { field: 'maxChecksPerTurn', label: 'limit', hint: 'limitHint', minimum: 0, presets: [0, 1, 3, 5], unit: 'checks' },
+          { field: 'maxRemindersPerTurn', label: 'reminderLimit', hint: 'reminderLimitHint', minimum: 0, presets: [0, 1, 2, 3, 5], unit: 'notes' },
         ] as const).filter(setting => setting.field !== 'checkEvery' || value.schedule !== 'manual').map(setting => <div className="dshysk-setting-row" key={setting.field}>
           <div className="dshysk-setting-copy">
             <label className="dshysk-setting-title" htmlFor={`${id}-${setting.field}`}>{t(setting.label)}</label>
