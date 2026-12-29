@@ -3,24 +3,27 @@ import AgentRegistry, { type Agent } from '@deepseek-ai/dsh-agent'
 import { registerTestAgent, unsupportedInbox, unsupportedModel } from '@deepseek-ai/dsh-agent-loop-testkit'
 import LlmRuntime, { LlmAdapter, createUserMessage, type GenerateOptions, type StreamChunk } from '@deepseek-ai/dsh-llm'
 import { SessionId, buildSessionHeader, checkSessionLog } from '@deepseek-ai/dsh-session'
-import { ArraySessionData } from '@deepseek-ai/dsh-session-data'
-import { Session } from '@deepseek-ai/dsh-session-store'
+import { ArraySessionData, SessionDataService } from '@deepseek-ai/dsh-session-data'
+import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
+import { Session, SessionStore } from '@deepseek-ai/dsh-session-store'
 import { describe, expect, it, onTestFinished, vi } from 'vitest'
 import { defaults, type Settings } from '../src/core/config.js'
 import { emptyState } from '../src/core/state.js'
 import { apply } from '../src/host/index.js'
 
-function makeSession(id: string, meta?: { origin?: 'subagent' }) {
+function makeSession(ctx: Context, id: string, meta?: { origin?: 'subagent' }) {
   const sessionId = SessionId(id)
   const log = checkSessionLog(sessionId, buildSessionHeader(sessionId, meta), undefined, undefined, 'snapshot')
-  return Session.fromData(new ArraySessionData(log, {} as never), { mode: 'create' })
+  return Session.fromData(new ArraySessionData(log, ctx.sessionData), { mode: 'create' })
 }
 
 async function fixture(pending = false, settings: Partial<Settings> = {}) {
   const ctx = new Context()
   onTestFinished(() => ctx.fiber.dispose())
   await ctx.plugin(LlmRuntime)
-  ctx.provide('sessionProjections', { register: async () => ({ stateOf: () => ({ turn: 0, step: 0 }) }) } as never)
+  await ctx.plugin(SessionDataService)
+  await ctx.plugin(SessionStore)
+  await ctx.plugin(SessionProjectionRegistry)
   await ctx.plugin(AgentRegistry)
   let state = emptyState()
   const close = vi.fn(async () => {})
@@ -30,7 +33,7 @@ async function fixture(pending = false, settings: Partial<Settings> = {}) {
   const routes = new Map<string, (request: Request) => Promise<Response>>()
   ctx.provide('connection', { fetch: { register: value => { routes.set(value.path, value.fetch); return () => routes.delete(value.path) } } } as never)
   const agents = await Promise.all(['main', 'child'].map(async id => {
-    const session = makeSession(id, id === 'child' ? { origin: 'subagent' } : undefined)
+    const session = makeSession(ctx, id, id === 'child' ? { origin: 'subagent' } : undefined)
     const agent = { id: session.id, session, ctx, options: {}, status: 'idle', inbox: unsupportedInbox(),
       model: unsupportedModel(), wake() {}, send() {}, followup() {}, steer() {}, inject() {}, cancel() {},
       runMaintenance: task => task(new AbortController().signal), whenIdle: async () => {},
@@ -48,14 +51,16 @@ async function fixture(pending = false, settings: Partial<Settings> = {}) {
       requests.push({ observer, initiator: ctx.agents.currentInitiator()?.id })
       if (observer) prompts.push(options.messages.at(-1)!.content.filter(block => block.type === 'text').map(block => block.text).join('\n'))
       if (observer && pending) await gate
-      yield { type: 'text-delta', index: 0, text: observer ? 'learn: A useful host observation.\nexplain: A relevant consequence.' : 'done' }
+      yield { type: 'text-delta', index: 0, text: observer ? 'learn: A useful host observation.\nsource: test task\nexplain: A relevant consequence.' : 'done' }
+      yield { type: 'usage', usage: { inputTokens: 15, outputTokens: 7 } }
       yield { type: 'finish', reason: { kind: 'stop' } }
     }
   }
   ctx.llm.registerAdapter(['test'], new Adapter())
-  const fiber = await ctx.plugin({ name: 'ysk-test', inject: ['llm', 'agents', 'storageDomain'],
+  const load = () => ctx.plugin({ name: 'ysk-test', inject: ['llm', 'agents', 'storageDomain'],
     apply: child => apply(child, { get: () => ({ ...defaults, enabled: true, ...settings }) } as never),
   })
+  const fiber = await load()
   const api = async (input: unknown, headers = { 'content-type': 'application/json' }, path = '/api/dsh-fyi') => routes.get(path)!(new Request(`http://host${path}`, {
     method: 'POST', headers, body: typeof input === 'string' ? input : JSON.stringify(input),
   }))
@@ -69,6 +74,8 @@ async function fixture(pending = false, settings: Partial<Settings> = {}) {
       const message = createUserMessage({ content: [{ type: 'text', text: 'test task' }], source: { kind: 'user' } })
       const event = agent.session.append('user/message', message, { surfaceOp: 'append' })
       ctx.emit('session/event', agent.session, event)
+      const header = agent.session.append('request/header', { header: { config: { provider: 'test', model: 'test' } }, reason: 'initial' })
+      ctx.emit('session/event', agent.session, header)
     }
     // 模拟由另一份 SDK 标记的 LOOP，请求无本模块标记，但共享宿主会话消息身份。
     const options = Object.freeze({ provider: 'test', model: 'test', sessionId: agent.id,
@@ -76,12 +83,12 @@ async function fixture(pending = false, settings: Partial<Settings> = {}) {
     }) as GenerateOptions
     await ctx.agents.withInitiator(agent, async () => { for await (const _ of ctx.llm.stream(options)) {} })
   }
-  return { ctx, fiber, agents, api, topics, read, run, requests, prompts, release, flush, close, state: () => state }
+  return { ctx, fiber, load, agents, api, topics, read, run, requests, prompts, release, flush, close, state: () => state }
 }
 
 describe('Host 原生事件和接口', () => {
   it('全局主题接口不依赖当前会话；分别清空并保留当前提醒', async () => {
-    const f = await fixture()
+    const f = await fixture(false, { topicScope: 'global' })
     expect(await (await f.topics()).json()).toEqual({ seen: [], known: [] })
     await f.api({ sessionId: 'main', clientId: 'browser', visible: true })
     await f.run(f.agents[0]!, 7)
@@ -100,6 +107,41 @@ describe('Host 原生事件和接口', () => {
   ])('主题接口拒绝无效或含多余字段的操作 %j', async input => {
     const f = await fixture()
     expect((await f.topics(input)).status).toBe(400)
+  })
+  it('重载后按宿主步骤手动观察，核对证据、用量、重述与工作区主题', async () => {
+    const f = await fixture(false, { schedule: 'manual' })
+    const request = async (body: object) => (await f.api({ sessionId: 'main', ...body })).json()
+    const online = { clientId: 'browser', visible: true, locale: 'zh-CN' }
+    await request(online)
+    await f.run(f.agents[0]!, 1)
+    await f.run(f.agents[0]!, 7)
+    expect(f.prompts).toHaveLength(0)
+    await f.fiber.dispose()
+    const second = await f.load()
+    expect((await request(online)).status).toMatchObject({ turn: 1, step: 7, reason: 'manual' })
+    expect((await request({ control: 'manual', turn: 1 })).accepted).toBe(true)
+    await f.flush()
+    const { status, view } = await f.read()
+    expect(status).toMatchObject({ checks: 1, manual: 1, usage: { generations: 1, input: 15, output: 7 } })
+    const viewId = view.id
+    expect(await request({ viewId, action: 'source' })).toEqual({ quote: 'test task' })
+    expect((await request({ viewId, action: 'expand' })).view.kind).toBe('explained')
+    expect((await request({ viewId, action: 'example' })).accepted).toBe(true)
+    await f.flush()
+    expect((await f.read()).status.usage).toMatchObject({ generations: 2, explanations: 1, input: 30, output: 14 })
+    expect((await request({ viewId, action: 'later' })).later).toHaveLength(1)
+    expect((await request({ control: 'mute' })).status.muted).toBe(true)
+    await second.dispose()
+    await f.load()
+    const restored = await request(online)
+    expect(restored.status).toMatchObject({ turn: 1, step: 7, muted: true, checks: 1, manual: 1 })
+    expect((await request({ control: 'resume' })).status.muted).toBe(false)
+    expect((await request({ viewId, action: 'restore' })).view.style).toBe('example')
+    expect((await request({ viewId, action: 'known' })).accepted).toBe(true)
+    const scope = status.scope
+    expect(await (await f.topics({ action: 'read', scope })).json()).toEqual({ seen: [view.line], known: [view.line] })
+    expect(await (await f.topics({ action: 'forget', scope, line: view.line })).json()).toEqual({ seen: [], known: [] })
+    expect(f.prompts).toHaveLength(2)
   })
   it('主循环七步触发，旁路清除发起者，慢观察不阻塞且不递归', async () => {
     const f = await fixture(true)

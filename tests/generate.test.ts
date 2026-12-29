@@ -60,6 +60,17 @@ describe('Harness 原生模型调用', () => {
     expect(f.requests).toHaveLength(2)
     expect(f.execute).not.toHaveBeenCalled()
   })
+  it('独立统计两次生成，适配器缺失用量时不补零', async () => {
+    const first: StreamChunk[] = [
+      { type: 'block-end', index: 0, block: { type: 'tool-call', id: ToolCallId('blocked'), name: 'noop', arguments: '{}' } },
+      { type: 'usage', usage: { inputTokens: 42, outputTokens: 2 } },
+      { type: 'finish', reason: { kind: 'tool-calls' } },
+    ]
+    const f = await fixture([first, [{ type: 'text-delta', index: 0, text: 'learn: none' }, { type: 'finish', reason: { kind: 'stop' } }]])
+    const meter = vi.fn()
+    await generate(f.ctx, f.snapshot, 'observe', defaults, new AbortController().signal, meter)
+    expect(meter.mock.calls).toEqual([['start'], [{ inputTokens: 42, outputTokens: 2 }], ['start']])
+  })
   it('独立模型切换保留消息和工具前缀，移除不适用的主模型参数', async () => {
     const f = await fixture([[{ type: 'text-delta', index: 0, text: 'learn: none' }, { type: 'finish', reason: { kind: 'stop' } }]])
     Object.assign(f.snapshot, { reasoningEffort: 'default', temperature: 0.2, maxTokens: 1000, stop: ['stop'] })

@@ -11,14 +11,17 @@ A task reminder plugin for DeepSeek Harness. It observes the existing conversati
 
 > **Maintained fork.** FYI continues [lolipop-1x1/dsh-you-should-know](https://github.com/lolipop-1x1/dsh-you-should-know) and is maintained for DeepSeek Harness 0.4. Original design and implementation by lolipop-1x1.
 
-- **Brief notes**: a floating panel above the input, with a minimize control, that does not push the conversation upward.
-- **Explanations on demand**: learn why a note matters, or mark a familiar topic as understood.
-- **Continue the discussion**: bring the note and explanation into the main session without overwriting drafts or attachments. You decide whether to send it.
-- **Your settings**: choose the language, observer model, check frequency, and per-turn limit; manage topic history across sessions.
+- **See the source.** Check the original excerpt and distinguish the step that produced it from the step when FYI noticed it.
+- **Set the pace.** Open FYI in the composer to check now, pause a turn, mute a session, review usage, or reopen saved notes.
+- **Ask for another explanation.** Request a simpler version, an example, or more depth. You can also bring the displayed text into an empty draft and decide whether to send it.
+- **Manage topics.** Keep projects separate by default, share general knowledge explicitly, and search or forget individual topics.
 
-![An English note and explanation about duplicate processing with at-least-once delivery; an existing attachment prevents draft insertion](docs/assets/reminder-en.jpg)
+<p>
+  <img src="docs/assets/v05-note-en.png" alt="A note on duplicate orders with an excerpt from a tool result at step 5" width="440" />
+  <img src="docs/assets/v05-saved-en.png" alt="FYI controls, usage, and a saved note" width="310" />
+</p>
 
-*Actual Harness acceptance-test screenshot using a fictional task. The header is an AI-generated conceptual illustration.*
+*Screenshots of the 0.5.0 client components use fictional orders and simulated usage. The header is an AI-generated illustration.*
 
 [Installation](#installation) · [Usage](#usage) · [Settings](#settings) · [How it works](#how-it-works) · [Usage and data](#usage-and-data) · [Development and contributing](#development-and-contributing)
 
@@ -47,88 +50,76 @@ npm pack
 Add the generated package to your Harness profile:
 
 ```sh
-dsh plugin --profile web add -w /absolute/path/dsh-fyi-0.4.0.tgz
+dsh plugin --profile web add -w /absolute/path/dsh-fyi-0.5.0.tgz
 ```
 
-Replace `web` with your profile name and adjust the absolute package path. The `-w` option allows pnpm to install at the profile's workspace root. Desktop users can use the plugin installation interface or bundled CLI.
+Replace `web` with the target profile and use the absolute path to your local package. The `-w` flag allows pnpm to install in the profile's workspace root. Desktop users can use the plugin installer or bundled CLI. Restart the profile, then look for **Observation mode** and **Topic scope** in **Settings → FYI**. A prebuilt package needs no compilation. Git installs run `prepare` and may require build approval in pnpm 10 or later.
 
-Or install the prebuilt package attached to the [v0.4.0 release](https://github.com/SherUnlocked-4869/dsh-fyi/releases/tag/v0.4.0):
+### Upgrading
 
-```sh
-dsh plugin --profile web add https://github.com/SherUnlocked-4869/dsh-fyi/releases/download/v0.4.0/dsh-fyi-0.4.0.tgz
-```
-
-Restart the target Harness profile after installation so the host loads both plugin modules. Open **Settings → FYI** to confirm that the plugin loaded.
-
-A prebuilt package does not need a source build during installation. When installing source through a Git URL, `prepare` installs development dependencies and builds the plugin. pnpm 10 or later may require explicit build approval for this package.
+FYI and `dsh-you-should-know` use the same `you_should_know` storage domain. Enable only one in a profile. Existing settings and topics are preserved. The new default separates workspaces. Find older topics under “Global and legacy topics” and select the “Global” scope if you want that history used for deduplication.
 
 ## Usage
 
-Automatic observation is **enabled by default**, and the observer follows the main session model. Existing saved settings are preserved. Start a task normally; short tasks usually do not reach a check, and a note is not guaranteed on every turn.
+Start a task in a web or desktop session with a composer. The default first automatic check is at model step 7. For shorter tasks, use **FYI → Check now** after the first model step begins. At most one new note appears per turn.
 
-| Action | Result |
+| Control | What it does |
 | --- | --- |
-| Learn more | View the reason and impact; reuse an existing explanation in the same language when available |
-| Knew this already / Understood | Save the topic to reduce repeated notes |
-| Chat in main session | Insert the note and explanation only when there is no draft or attachment; you send it |
-| Dismiss | Close the note and briefly offer feedback options |
-| Minimize / Open note | Change the panel display without submitting feedback or marking the topic as understood |
+| FYI → Observation status | Shows the current step, why a check is waiting or skipped, the next opportunity, the latest result, and usage for the turn |
+| Pause this turn / Mute this session | Cancels an active check and stops new observations for this session. A pause lifts on the next turn. A mute lasts across turns. Resume at any time |
+| View source | Expands a uniquely matched excerpt from a user message, assistant reply, or tool result. Without a reliable match, FYI shows only the observation location |
+| Learn more → More options | Reuses an available explanation. Simplify, Give an example, and Go deeper each make another request. An unsuccessful rewrite keeps the previous explanation |
+| Read later | Saves a note without counting it as ignored. Reopen or remove up to 10 recent notes per session from the FYI panel. Finish an active note before restoring another |
+| Knew this already / Understood | Records the topic in its original scope. Use “Known in all workspaces” to share it explicitly |
+| Chat in main session | Inserts the note and displayed explanation into an idle composer with no draft or attachments. You still send the message. This does not mark the topic as understood |
+| Discuss note only | Inserts the short note when the original turn's context is no longer available |
+| Minimize / Dismiss | Minimize affects only the current UI. Dismiss opens feedback for 20 seconds or until the next turn |
 
-Notes help you understand a task. They are not fact checks or execution reviews: they may miss important details or be inaccurate. Bring a note into the main session when you want to discuss it further.
+On the first user input in a new turn, FYI moves earlier expanded, pending, failed, or reopened explanations to Read later. Obsolete requests are cancelled. An unopened note counts as ignored after two user inputs. Starting at the third consecutive ignore, FYI skips 1, 2, 4, 8, then up to 16 eligible opportunities. Acting on a note resets this delay.
 
 ## Settings
 
-Open **Settings → FYI**. Changes save automatically.
+Changes under **Settings → FYI** save automatically.
 
 | Setting | Default | Options |
 | --- | --- | --- |
-| Automatic observation | Enabled | Enabled, disabled |
-| Language | Follow system | Follow system, 中文, English |
-| Observer model | Follow the main session model | Independently select a model configured in Harness |
-| Observation interval | 6 model steps | 6, 12, 18, or a custom positive integer |
-| Checks per turn | Unlimited (0) | Unlimited, 1, 3, 5, or a custom non-negative integer |
-| Topic history | Up to 50 entries each in Seen and Known | Inspect, refresh, and confirm clearing each list separately |
+| Enable FYI | On | Turning it off stops checks and polling. To check only on demand, keep FYI on and choose Manual only |
+| Language | Follow system | Chinese locales use Simplified Chinese. Other locales use English. A manual choice changes the UI and future generations |
+| Observer model | Follow the main session model | Choose a provider and model configured in Harness. Search appears with more than eight choices |
+| Observation mode | Fixed interval | Fixed interval, Adaptive interval, Manual only |
+| Topic scope | Separate by workspace | Global is also available. The session working directory defines the workspace. Sessions without a directory stay separate |
+| Observation interval | 6 model steps | 6, 12, 18, or a custom positive integer. Tool calls do not count as steps |
+| Checks per turn | Unlimited (0) | Unlimited, 1, 3, 5, or a custom non-negative integer. Automatic and manual checks share the limit. Extra explanations are counted separately |
 
-<p align="center">
-  <img src="docs/assets/settings-en-main.jpg" alt="English settings: automatic observation, language, and observer model" width="318" />
-  <img src="docs/assets/settings-en-history.jpg" alt="English settings: observation interval, checks per turn, and topic history" width="318" />
-</p>
+<details>
+<summary>Preview the settings page</summary>
 
-*The English menu is shown in two panels. Automatic observation is disabled in this example; see the table for factory defaults.*
+<img src="docs/assets/v05-settings-en.png" width="640" alt="FYI settings with model search, scheduling, topic scope, and topic search" />
+</details>
 
-Language controls the plugin menu and prompts for future notes and explanations. “Follow system” uses the current Harness interface language: Simplified Chinese for Chinese locales, and English otherwise. Existing notes keep their original text. Selecting an observer model does not change the main session model.
-
-Both topic lists are shared across sessions and help avoid repeated notes. Clearing requires confirmation and affects only the selected list; the other list and current note remain. Clearing one list therefore does not guarantee that a topic will appear again. Detecting the same topic with different wording also depends on the model, so complete deduplication is not guaranteed.
+In **Topic history**, choose a scope to search both lists, forget one topic, or confirm clearing a list. Each list holds up to 50 recent topics. Both lists suppress duplicates. Forget removes a matching topic from both lists in the selected scope. Other scopes keep their entries. Clearing just one list, removing a saved note, or dismissing it does not guarantee another reminder.
 
 ## How it works
 
-1. **Capture context**: obtain a full request snapshot at the main session's model-request extension point, including the system prompt, user messages, assistant responses, existing tool calls and results, and tool definitions.
-2. **Check at intervals**: by default, steps 7, 13, 19, and so on are eligible in each turn. One model step may include several tool calls; individual tool calls do not count as steps. The step count restarts on a new turn.
-3. **Observe independently**: copy the main request and append an observer prompt as the final user message, including reminder rules and Seen and Known topics. Observation runs in the background while the main task continues.
-4. **Show notes selectively**: stay quiet when there is nothing worth surfacing. Show at most one note per turn, which you can expand, respond to, or bring into the main session.
+With the default interval of six, consecutive quiet or duplicate results produce the following opportunities when all other conditions allow.
 
-The observer reads existing context. It does not execute tools, read new files, or write observation requests and responses into the main conversation. Following the main model preserves the request prefix so the provider can attempt cache reuse; actual cache hits and pricing depend on the provider.
+| Mode | First automatic checks | Behavior |
+| --- | --- | --- |
+| Fixed interval | Steps 7, 13, 19, 25 | Keeps checking at a regular interval throughout the task |
+| Adaptive interval | Steps 7, 19, 43, 91 | Doubles the interval after quiet results, up to eight times the base interval. Resets each turn |
+| Manual only | None | Checks only when requested. Ending a turn never adds a check |
 
-<details>
-<summary>Check limits, skipped checks, and ignored notes</summary>
-
-- Checks count separately for each user-task turn. A started check counts even if it fails, is cancelled, or produces no note. Explanations do not count. Reloading the plugin does not reset the current turn's count.
-- One check can involve up to two model generations, so the check limit is not a limit on model calls or token usage.
-- Checks are skipped for child-agent sessions, sessions without an online display, existing notes, checks already in progress, turns that have already shown a note, or an active ignore backoff. Ending a turn does not trigger an extra check.
-- An unexpanded note closes after two effective user inputs. Starting with three consecutive ignored notes, the plugin skips 1, 2, 4, 8, and then at most 16 subsequent eligible checks. Active interaction resets the backoff. Expanded explanations stay open.
-- Dismissal offers feedback for 20 seconds; a new turn also closes that feedback. Minimizing the panel does not count as ignoring it.
-
-</details>
+FYI skips subagents, sessions with no visible client, concurrent checks, active notes, and turns that have reached their limit. A manual check can run before the next scheduled step. Pauses, mutes, open notes, the per-turn limit, and the one-note rule still apply. Hidden pages report that they have left, stop polling, and refresh immediately on return.
 
 ## Usage and data
 
-**Automatic observation makes extra model calls, even when no note appears.** The plugin currently uses full conversation context without trimming or an extra summarization call. Disable observation, increase the interval, or set a per-turn limit to control extra calls. Expanding a note makes a separate model request when no usable explanation exists. Cancellation does not guarantee that remote billing stops.
+**Checks, explanations, and rewrites can incur additional usage.** Failed or cancelled checks that have started count even if no note appears. Each check or explanation can involve up to two generations. If the observer requests a tool, FYI returns a refusal and never executes the tool. Cancellation may not stop remote billing.
 
-Requests use the model services already configured in Harness. When you select an independent observer model, full context is sent to that model's provider. The plugin does not store its own API keys, add telemetry, or upload feedback externally.
+The panel separates checks, manual checks, generations, and additional explanations. Token totals include only input and output reported by the provider. Missing reports are marked as unknown or partial. These figures cannot determine the exact bill.
 
-Notes, explanations, topics, and required interaction state are saved in the Harness storage domain; the host manages the path and backend. Full request snapshots stay in memory only. Prompts ask the model not to repeat credentials or personal information in notes, but this does not remove such information from the full context sent to the model.
+**An independently selected provider receives the full main-session request context**, including messages and tool information. Observation prompts also include the relevant topic history. Workspace separation controls which topics are appended. FYI stores no separate API keys and adds no telemetry or feedback uploads.
 
-The storage domain name `you_should_know` is kept from the upstream plugin so existing saved data remains available after upgrading to FYI.
+The Harness storage domain holds notes, explanations, topics, counters, source locations, and interaction state. Full request snapshots stay in memory. Opening a source verifies the excerpt against the original message again. FYI keeps no separate persistent copy of the source quote. Sensitive-text filters can miss values and do not redact the context sent to the provider. Check important conclusions against the original conversation.
 
 ## Development and contributing
 

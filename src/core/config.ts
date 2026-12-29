@@ -7,12 +7,14 @@ export interface Settings {
   model: string
   checkEvery: number
   maxChecksPerTurn: number
+  schedule: 'fixed' | 'adaptive' | 'manual'
+  topicScope: 'workspace' | 'global'
   pollIntervalMs: number
   presenceLeaseMs: number
 }
 export const defaults: Settings = {
   enabled: true, language: 'auto', modelMode: 'follow', provider: '', model: '', checkEvery: 6,
-  maxChecksPerTurn: 0, pollIntervalMs: 2000, presenceLeaseMs: 20_000,
+  maxChecksPerTurn: 0, schedule: 'fixed', topicScope: 'workspace', pollIntervalMs: 2000, presenceLeaseMs: 20_000,
 }
 
 export function languageOf(setting: Settings['language'] = 'auto', locale = 'en-US'): Language {

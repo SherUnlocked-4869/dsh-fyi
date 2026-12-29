@@ -2,8 +2,10 @@ import type { Context } from '@deepseek-ai/cordis'
 import { BlockAssembler, createAssistantMessage, createToolResultMessage, type GenerateOptions } from '@deepseek-ai/dsh-llm'
 import type { Settings } from '../core/config.js'
 
+export type Meter = (event: 'start' | { inputTokens: number; outputTokens: number }) => void
+
 /** 保留主请求前缀，观察响应和工具拒绝结果只存在于本次旁路调用。 */
-export async function generate(ctx: Context, snapshot: GenerateOptions, prompt: string, settings: Settings, signal: AbortSignal): Promise<string> {
+export async function generate(ctx: Context, snapshot: GenerateOptions, prompt: string, settings: Settings, signal: AbortSignal, meter?: Meter): Promise<string> {
   const options: GenerateOptions = {
     ...snapshot,
     messages: [...snapshot.messages, { role: 'user', content: [{ type: 'text', text: prompt }] }],
@@ -22,9 +24,14 @@ export async function generate(ctx: Context, snapshot: GenerateOptions, prompt: 
   for (let attempt = 0; attempt < 2; attempt += 1) {
     signal.throwIfAborted()
     const result = new BlockAssembler()
-    for await (const chunk of ctx.llm.stream(options)) {
-      signal.throwIfAborted()
-      result.push(chunk)
+    meter?.('start')
+    try {
+      for await (const chunk of ctx.llm.stream(options)) {
+        signal.throwIfAborted()
+        result.push(chunk)
+      }
+    } finally {
+      if (result.usage) meter?.(result.usage)
     }
     if (result.finish?.kind !== 'stop' && result.finish?.kind !== 'tool-calls') {
       throw new Error('观察模型未正常完成回答。')

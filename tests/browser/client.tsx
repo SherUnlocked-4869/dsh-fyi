@@ -10,18 +10,25 @@ const gate = () => {
   let release!: () => void
   return { promise: new Promise<void>(resolve => { release = resolve }), release: () => release() }
 }
-async function fixture() {
+async function fixture(demo = false) {
   let Card: any
   let SettingsPage: any
+  let Toolbar: any
   const cleanups: (() => void)[] = []
   const formListeners = new Set<() => void>()
   const localeListeners = new Set<() => void>()
   let formState = { status: 'ready', writable: true, value: { ...defaults, enabled: true } }
-  let locale = { active: 'zh-CN' }
+  const english = demo && new URLSearchParams(location.search).get('lang') === 'en'
+  let locale = { active: english ? 'en-US' : 'zh-CN' }
   let view: View | undefined = {
     id: 'test-note', kind: 'explained', line: '隔离测试提醒。', tag: 'You should know',
-    explanation: '**说明标题**\n只测试客户端行为。', shownAt: Date.now(), promptsSurvived: 0, expanded: true,
+    explanation: '**说明标题**\n只测试客户端行为。', shownAt: Date.now(), promptsSurvived: 0, expanded: true, turn: 1, step: 7,
+    reference: { role: 'tool', message: 'm1', block: 0, offset: 0, length: 8, digest: 'synthetic', step: 5, turn: 1, tool: 'importOrders' },
   }
+  if (demo) view = { ...view, tag: 'Heads up', line: '直接重试导入，可能重复写入前 37 条订单。',
+    explanation: '**为什么会重复？**\n前 37 条订单已提交，第 38 条才失败。整批重试会再次处理已入库的订单。\n**如何继续？**\n先核对已提交的订单编号，再从失败处继续，或按订单编号去重。' }
+  if (english) view = { ...view, line: 'Retrying the entire import could duplicate the first 37 orders.',
+    explanation: '**The earlier orders were saved**\nValidation failed on row 38, after the first 37 orders were committed. A full retry processes them again.\n**Resuming safely**\nCheck the saved order IDs, then resume at row 38 or skip existing IDs.' }
   const requests: Record<string, unknown>[] = []
   let topics = { seen: ['最近展示的主题。', '另一个展示主题。'], known: ['已经了解的主题。'] }
   let topicsFail = false
@@ -32,18 +39,45 @@ async function fixture() {
   let draft = ''
   let allowInsertion = true
   let inserted = ''
-  const response = () => ({ enabled: true, pollIntervalMs: 10_000, ...(view ? { view: structuredClone(view) } : {}) })
+  let interval = 10_000
+  let canExplain = true
+  let later: View[] = []
+  let muted = false
+  let paused = false
+  const response = () => ({
+    enabled: formState.value.enabled, pollIntervalMs: interval, canExplain, ...(view ? { view: structuredClone(view) } : {}),
+    later: later.map(({ id, line }) => ({ id, line })),
+    status: { turn: demo && !view ? 2 : 1, step: 7, next: !view && !paused && !muted ? 13 : undefined,
+      reason: paused ? 'paused' : muted ? 'muted' : view ? 'active' : 'ready',
+      paused, muted, scope: 'global', checks: 1, manual: 0, skip: 0, canManual: !view && !muted && !paused, canRewrite: canExplain,
+      usage: { input: 4500, output: 36, generations: 2, explanations: demo && !view ? 0 : 1, reported: 1,
+        result: demo && !view ? 'none' : 'offered', lastAt: 12345678 } },
+  })
   Object.assign(globalThis, { __DSH_TRANSPORT__: { fetch: async (input: unknown, init: RequestInit) => {
     const body = JSON.parse(init.body as string)
     requests.push({ ...body, path: input })
     if (input === '/api/dsh-fyi/topics') {
       if (topicsFail) return Response.json({}, { status: 500 })
+      if (body.action === 'scopes') return Response.json(demo ? [{ id: 'example', label: 'orders · 3ca201' }] : [])
       if (body.action === 'clear') topics = { ...topics, [body.list]: [] }
+      if (body.action === 'forget') topics = { seen: topics.seen.filter(line => line !== body.line), known: topics.known.filter(line => line !== body.line) }
       return Response.json(topics)
     }
     if (body.action) {
       await actionGate?.promise
+      if (body.action === 'source') return Response.json({ quote: english ? '37 rows committed. Row 38 failed validation.' :
+        demo ? '已提交 37 行，第 38 行校验失败。' : '测试依据，已提交 37 行。' })
+      if (body.action === 'later' && view) { later.unshift(view); view = undefined }
+      if (body.action === 'restore') view = later.shift()
+      if (body.action === 'remove') later = []
+      if (body.action === 'example' && view) view = { ...view, explanation: '举例后的说明。' }
       if (body.action === 'known' || body.action === 'chat-confirm') view = undefined
+      return Response.json({ ...response(), accepted: true })
+    }
+    if (body.control) {
+      paused = body.control === 'pause'
+      muted = body.control === 'mute'
+      if (body.control === 'manual') view = { id: 'manual-result', kind: 'offer', tag: 'Heads up', line: '手动观察结果。', shownAt: 0, promptsSurvived: 0, expanded: false }
       return Response.json({ ...response(), accepted: true })
     }
     const state = response()
@@ -66,22 +100,38 @@ async function fixture() {
     locale: { subscribe: listener => { localeListeners.add(listener); return () => localeListeners.delete(listener) }, getSnapshot: () => locale },
     slots: {
       inject: (_: unknown, register: () => void) => register(),
-      register: (slot, component) => { if (slot.name === 'conversation.input.dock') Card = component; else SettingsPage = component },
+      register: (slot, component) => {
+        if (slot.name === 'conversation.input.dock') Card = component
+        else if (slot.name === 'conversation.input.right') Toolbar = component
+        else SettingsPage = component
+      },
     },
     configForms: { get: () => form, whileServed: (_: unknown, register: () => void) => register() },
-    remote: { models: { catalog: async () => ({ ok: true, value: { groups: [], failures: [] } }) } },
+    remote: { models: { catalog: async () => ({ ok: true, value: {
+      groups: ['Alpha', 'Beta'].map(name => ({ id: name.toLowerCase(), name,
+        models: Array.from({ length: 5 }, (_, index) => ({ id: 'm' + index, name: 'Sample ' + index })) })), failures: [],
+    } }) } },
   } as never)
   const card = createRoot(document.querySelector('#dock')!)
   const settings = createRoot(document.querySelector('#settings')!)
-  const render = () => card.render(<Card sessionId="isolated-test"
+  const render = () => card.render(<><Toolbar sessionId="isolated-test" /><Card sessionId="isolated-test"
     useInput={selector => useSyncExternalStore(() => () => {}, () => selector({ draft, attachmentIds: [], phase: 'plain' }))}
-    inputActions={{ captureInsertion: () => ({}), insertText: text => { if (!allowInsertion) return false; inserted = text; return true } }} />)
+    inputActions={{ captureInsertion: () => ({}), insertText: text => { if (!allowInsertion) return false; inserted = text; return true } }} /></>)
   render()
   settings.render(<SettingsPage />)
   await pause()
   await pause()
   return {
     requests,
+    refresh: async (next?: Partial<View>, available = true) => {
+      if (next) view = { ...view!, ...next }
+      canExplain = available
+      document.dispatchEvent(new Event('visibilitychange'))
+      await pause()
+    },
+    interval: (ms: number) => { interval = ms },
+    panel: async () => { document.querySelector<HTMLButtonElement>('.dshysk-toolbar')!.click(); await pause() },
+    enabled: async (value: boolean) => { await form.mutate([{ path: ['enabled'], value }]); await pause() },
     settings: () => formState.value,
     topics: () => structuredClone(topics),
     failTopics: value => { topicsFail = value },
@@ -91,6 +141,12 @@ async function fixture() {
       select.value = value
       select.dispatchEvent(new Event('change', { bubbles: true }))
       await pause(); await pause()
+    },
+    search: async (selector: string, value: string) => {
+      const input = document.querySelector<HTMLInputElement>(selector)!
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, value)
+      input.dispatchEvent(new Event('input', { bubbles: true }))
+      await pause()
     },
     number: async (field: string, value: string) => {
       const select = document.querySelector<HTMLSelectElement>(`#settings select[id$="-${field}"]`)!
@@ -133,6 +189,112 @@ async function fixture() {
   }
 }
 const tests: [string, (f: Awaited<ReturnType<typeof fixture>>) => Promise<void>][] = [
+  ['工具栏查看计量、暂停、恢复和静默，手动观察使用当前轮次', async f => {
+    await f.click('已了解')
+    await f.panel()
+    const content = () => document.querySelector('.dshysk-panel')?.textContent
+    assert(content()?.includes('部分用量') && content()?.includes('4,500'), '未显示部分用量')
+    await f.click('本轮暂停')
+    assert(content()?.includes('本轮已暂停'), '没有暂停')
+    await f.click('恢复观察')
+    await f.click('本会话静默')
+    assert(content()?.includes('本会话已静默'), '未显示静默状态')
+    await f.click('恢复观察')
+    await f.click('手动观察一次')
+    assert(f.requests.at(-1)?.control === 'manual' && f.requests.at(-1)?.turn === 1, '手动请求缺少轮次')
+    assert(document.querySelector('.dshysk-summary')?.textContent === '手动观察结果。', '手动提醒没有出现')
+  }],
+  ['查看原文、重述、稍后看和恢复提醒', async f => {
+    assert(!f.requests.some(item => item.action === 'source'), '不应预取原文')
+    document.querySelector<HTMLButtonElement>('.dshysk-source button')!.click()
+    await pause()
+    assert(document.querySelector('.dshysk-quote')?.textContent?.includes('已提交 37 行'), '没有展示引用')
+    document.querySelector<HTMLDetailsElement>('.dshysk-options')!.open = true
+    await f.click('举个例子')
+    assert(document.querySelector('.dshysk-explanation')?.textContent?.includes('举例后的说明'), '解释未更新')
+    await f.click('稍后看')
+    assert(!document.querySelector('.dshysk-card'), '提醒还在前台')
+    await f.panel()
+    await f.click('打开')
+    assert(document.querySelector('.dshysk-explanation')?.textContent?.includes('举例后的说明'), '稍后看未保留解释')
+    await f.click('稍后看')
+    await f.panel()
+    await f.click('移除')
+    assert(!document.querySelector('.dshysk-later'), '没有移除记录')
+  }],
+  ['主题搜索覆盖两个列表，筛选时不允许整表清空', async f => {
+    await f.search('.dshysk-topics input[type=search]', '了解')
+    assert(document.querySelectorAll('.dshysk-topic-list li').length === 1, '筛选结果不正确')
+    assert(document.querySelector('.dshysk-topic-list li')?.textContent?.includes('已经了解'), '已了解记录没有参与搜索')
+    assert(!document.querySelector('.dshysk-topic-row button[aria-label]'), '筛选时仍能误清整表')
+    await f.search('.dshysk-topics input[type=search]', '')
+    assert(document.querySelectorAll('.dshysk-topic-list li').length === 3, '取消搜索丢失记录')
+  }],
+  ['模型按提供方和名称筛选，重名模型保留提供方并显示发送范围', async f => {
+    assert(document.querySelector('p[id$="-model-description"]')?.textContent?.includes('所选提供方'), '未提前提示发送范围')
+    await f.search('.dshysk-model-picker input[type=search]', 'beta')
+    const labels = [...document.querySelectorAll('select[id$="-model"] optgroup option')].map(option => option.textContent)
+    assert(labels.length === 5 && labels.every(label => label?.includes('Beta /')), '提供方筛选不正确')
+    await f.preset('model', JSON.stringify(['beta', 'm4']))
+    assert(f.settings().model === 'm4' && f.settings().provider === 'beta', '选择了错误的提供方')
+    await f.search('.dshysk-model-picker input[type=search]', 'Sample 1')
+    assert(document.querySelectorAll('select[id$="-model"] optgroup option').length === 2, '重名项未分开')
+  }],
+  ['观察策略、工作区范围与单条忘记', async f => {
+    await f.preset('schedule', 'manual')
+    assert(!document.querySelector('select[id$="-checkEvery"]'), '仅手动不应显示步长')
+    await f.preset('schedule', 'adaptive')
+    await f.preset('topicScope', 'global')
+    assert(f.settings().schedule === 'adaptive' && f.settings().topicScope === 'global', '新配置未保存')
+    const item = document.querySelector<HTMLButtonElement>('.dshysk-topic-list button')!
+    item.click()
+    await pause()
+    document.querySelector<HTMLButtonElement>('.dshysk-topic-confirm button')!.click()
+    await pause()
+    assert(f.topics().seen.length === 1 && f.topics().known.length === 1, '忘记越界')
+    await f.preset('scope', 'shared')
+    assert(f.requests.at(-1)?.scope === 'shared', '没有读取共享列表')
+  }],
+  ['隐藏和禁用后停止轮询，恢复时立即同步', async f => {
+    const count = () => f.requests.filter(request => request.path === '/api/dsh-fyi').length
+    const waitInterval = () => new Promise(resolve => setTimeout(resolve, 620))
+    const previous = Object.getOwnPropertyDescriptor(document, 'visibilityState')
+    f.interval(500)
+    await f.refresh()
+    try {
+      Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'hidden' })
+      await f.refresh()
+      const hidden = count()
+      const closed = f.requests.at(-1)?.clientId
+      await waitInterval()
+      assert(count() === hidden && f.requests.at(-1)?.visible === false, '隐藏后仍持续轮询')
+      Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'visible' })
+      await f.refresh()
+      assert(count() === hidden + 1 && f.requests.at(-1)?.visible, '返回后没有立即同步')
+      assert(f.requests.at(-1)?.clientId !== closed, '迟到的离开通知可能使重新显示的会话离线')
+      await f.enabled(false)
+      const off = count()
+      await waitInterval()
+      assert(count() === off, '关闭后仍持续轮询')
+      await f.enabled(true)
+      assert(count() === off + 1, '开启后没有立即同步')
+    } finally {
+      if (previous) Object.defineProperty(document, 'visibilityState', previous)
+      else Reflect.deleteProperty(document, 'visibilityState')
+    }
+  }],
+  ['草稿只带回已展示的四块解释', async f => {
+    await f.refresh({ explanation: '# 一\n可见\n# 二\n# 三\n# 四\n# 未展示的标题' })
+    assert(!document.querySelector('#dock')?.textContent?.includes('未展示的标题'), '解释超出限制')
+    await f.click('带回主会话')
+    assert(f.inserted().includes('可见') && !f.inserted().includes('未展示的标题'), '草稿包含未展示内容')
+  }],
+  ['快照丢失时提供准确说明和仅带回提醒', async f => {
+    await f.refresh({ kind: 'offer', expanded: false, explanation: undefined }, false)
+    assert(document.querySelector('#dock')?.textContent?.includes('当前没有这条提醒所属轮次的上下文'), '缺少原因')
+    await f.click('仅带回提醒')
+    assert(f.inserted().includes('隔离测试提醒。'), '没有带回提醒')
+  }],
   ['步长预设和自定义整数自动保存；无效值不保存', async f => {
     await f.preset('checkEvery', '12')
     assert(f.settings().checkEvery === 12, '预设没有保存')
@@ -255,7 +417,7 @@ document.querySelector<HTMLButtonElement>('#run')!.onclick = async () => {
 // 演示真实组件，配置只保存于当前页面，便于检查主题与窄屏布局。
 document.querySelector<HTMLButtonElement>('#preview')!.onclick = async () => {
   preview?.dispose()
-  preview = await fixture()
+  preview = await fixture(true)
   document.querySelector('#results')!.setAttribute('hidden', '')
 }
 document.querySelector<HTMLSelectElement>('#theme')!.onchange = event => {
@@ -263,4 +425,5 @@ document.querySelector<HTMLSelectElement>('#theme')!.onchange = event => {
 }
 document.querySelector<HTMLSelectElement>('#width')!.onchange = event => {
   document.querySelector<HTMLElement>('#settings')!.style.maxWidth = (event.target as HTMLSelectElement).value
+  document.querySelector<HTMLElement>('#dock')!.style.width = (event.target as HTMLSelectElement).value
 }

@@ -274,7 +274,8 @@ describe('提醒交互', () => {
     expect((await f.engine.read('s')).view).toBeUndefined()
     expect(f.state().ignored).toBe(0)
     expect(f.state().skip).toBe(0)
-    expect(f.state().known).toEqual(action === 'helpful' ? [view.line] : [])
+    // 评价有帮助并不代表明确理解了主题。
+    expect(f.state().known).toEqual([])
   })
   it('展开后的反馈不允许不相关，20秒边界准时收起', async () => {
     const f = await fixture()
@@ -329,7 +330,7 @@ describe('提醒交互', () => {
     expect((await f.engine.read('s')).view).toBeDefined()
     expect(await f.engine.action('s', view.id, 'chat-confirm')).toBe(true)
     expect((await f.engine.read('s')).view).toBeUndefined()
-    expect(f.state().known).toEqual([view.line])
+    expect(f.state().known).toEqual([])
   })
   it('解释缺失才额外请求，旧提醒的反馈不会影响新提醒', async () => {
     const f = await fixture(vi.fn().mockResolvedValueOnce('learn: An important constraint.').mockResolvedValueOnce('The constraint affects the current task.'))
@@ -373,13 +374,14 @@ describe('提醒交互', () => {
     expect(generation).toHaveBeenCalledTimes(calls)
     expect(f.state().skip).toBe(0)
   })
-  it('已经展开的解释在新输入后继续保留', async () => {
+  it('已展开的解释在新轮输入后收纳，仍可回看', async () => {
     const f = await fixture()
     const view = await f.offer()
     await f.engine.action('s', view.id, 'expand')
     f.engine.beginTurn('s', 2, 5)
     await f.flush()
-    expect((await f.engine.read('s')).view?.kind).toBe('explained')
+    expect((await f.engine.read('s')).view).toBeUndefined()
+    expect(f.state().sessions[0]?.later?.[0]).toMatchObject({ kind: 'explained', id: view.id })
     expect(f.state().ignored).toBe(0)
   })
 })
@@ -445,7 +447,7 @@ describe('并发、租期和恢复', () => {
     await f.flush()
     expect((await f.engine.read('s')).view).toBeUndefined()
   })
-  it('新轮开始不取消解释，也递增已经展开视图的输入计数', async () => {
+  it('新轮没有用户输入时不打断解释，有效输入后归档且旧结果不能覆盖新提醒', async () => {
     let finish!: (text: string) => void
     const model = vi.fn().mockResolvedValueOnce('learn: An important constraint.')
       .mockImplementationOnce(() => new Promise<string>(resolve => { finish = resolve }))
@@ -453,14 +455,17 @@ describe('并发、租期和恢复', () => {
     const view = await f.offer()
     await f.engine.action('s', view.id, 'expand')
     await f.flush()
-    f.engine.beginTurn('s', 2, 1)
+    f.engine.beginTurn('s', 2, 0)
     await f.flush()
     expect((await f.engine.read('s')).view?.kind).toBe('explaining')
+    f.engine.beginTurn('s', 2, 1, false)
+    model.mockResolvedValueOnce('learn: A new reminder.')
+    f.engine.capture('s', 2, 7, snapshot)
+    await f.flush()
     finish('**A clear consequence**\nThe constraint matters.')
     await f.flush()
-    f.engine.beginTurn('s', 3, 1)
-    await f.flush()
-    expect((await f.engine.read('s')).view).toMatchObject({ kind: 'explained', promptsSurvived: 1 })
+    expect(f.state().sessions[0]?.later?.[0]).toMatchObject({ kind: 'failed', id: view.id })
+    expect((await f.engine.read('s')).view?.line).toBe('A new reminder.')
   })
   it('自动语言跟随客户端，手动选择同时控制观察与展开的提示词', async () => {
     const model = vi.fn().mockResolvedValueOnce('learn: A language-aware constraint.')
@@ -555,6 +560,7 @@ describe('并发、租期和恢复', () => {
     initial.sessions = [{ id: 's', view: { id: 'v', kind: 'offer', line: 'Note.', tag: 'Heads up', shownAt: 1000, promptsSurvived: 0, expanded: false } }]
     const f = await fixture(undefined, initial)
     await f.engine.action('s', 'v', 'dismiss')
+    f.engine.presenceUpdate('s', 'browser', false)
     expect(vi.getTimerCount()).toBe(1)
     await vi.advanceTimersByTimeAsync(20_000)
     expect(f.state().sessions[0]?.view).toBeUndefined()
@@ -568,6 +574,7 @@ describe('并发、租期和恢复', () => {
     initial.sessions = [{ id: 's', view: { id: 'v', kind: 'asked', line: 'Note.', tag: 'Heads up',
       shownAt: 500, expiresAt: 6000, promptsSurvived: 0, expanded: false } }]
     const f = await fixture(undefined, initial)
+    f.engine.presenceUpdate('s', 'browser', false)
     expect(vi.getTimerCount()).toBe(1)
     await vi.advanceTimersByTimeAsync(4999)
     expect(f.state().sessions[0]?.view?.kind).toBe('asked')
@@ -592,7 +599,7 @@ describe('并发、租期和恢复', () => {
     expect(save).toHaveBeenCalledTimes(2)
     expect(await engine.read('s')).toMatchObject({ enabled: true })
   })
-  it('新轮次继续旧检查，未被后续检查替代的结果仍可展示', async () => {
+  it('有效新输入撤销旧轮检查，已过时的提醒不得展示或计入去重', async () => {
     let resolve!: (text: string) => void
     const f = await fixture(vi.fn(() => new Promise<string>(done => { resolve = done })))
     f.engine.capture('s', 1, 7, snapshot)
@@ -600,8 +607,8 @@ describe('并发、租期和恢复', () => {
     f.engine.beginTurn('s', 2, 1)
     resolve(response)
     await f.flush()
-    expect(f.state().seen).toEqual(['The cache can delay updates by five minutes.'])
-    expect((await f.engine.read('s')).view?.kind).toBe('offer')
+    expect(f.state().seen).toEqual([])
+    expect((await f.engine.read('s')).view).toBeUndefined()
   })
   it('两会话的观察独立，关闭一个界面不取消另一个', async () => {
     const resolvers: ((text: string) => void)[] = []

@@ -1,4 +1,5 @@
 import type { Language } from './config.js'
+import type { ExplanationStyle } from './state.js'
 
 // 两种语言独立表述同一组规则；字段名保持一致，便于解析。
 const observer = {
@@ -67,10 +68,15 @@ export function observerPrompt(seen: string[], known: string[], language: Langua
   const history = language === 'zh-CN'
     ? `已展示的提醒，跳过这些主题：${JSON.stringify(seen)}\n用户已了解的主题，跳过这些主题：${JSON.stringify(known)}`
     : `Previous offers to skip: ${JSON.stringify(seen)}\nTopics the person already understands; skip them: ${JSON.stringify(known)}`
-  const protocol = language === 'zh-CN' ? '只输出以下协议；字段名和分类值不翻译：' : 'Return only this protocol; keep field names and tag values unchanged:'
+  const protocol = language === 'zh-CN'
+    ? '若有直接依据，在 tag 后、explain 前加一行 source: 原文短句。从用户、助手可见正文或工具结果逐字引用 4 到 160 字符，不加引号。无把握或含个人信息、凭证时省略来源。仅使用以下协议，字段名和分类值不翻译：'
+    : 'If supported, add one source: exact excerpt line between tag and explain. Copy 4–160 characters verbatim from visible user, assistant or tool output, without quotation marks. Omit it if uncertain or sensitive. Use only this protocol:'
   return `${observer[language]}\n\n${history}\n\n${protocol}\nlearn: none\n\n${language === 'zh-CN' ? '或者' : 'or'}\n\nlearn: ${language === 'zh-CN' ? '一句简短提醒。' : 'A short statement.'}\ntag: ${language === 'zh-CN' ? 'You should know 或 Heads up' : 'You should know or Heads up'}\nexplain:\n**${language === 'zh-CN' ? '简短结论标题' : 'A short takeaway title'}**\n${language === 'zh-CN' ? '具体解释' : 'A concise explanation'}`
 }
 
-export function explanationPrompt(line: string, language: Language = 'zh-CN'): string {
-  return `${explanation[language]}\n\n${language === 'zh-CN' ? '用户选择展开的提醒：' : 'The note the user chose to open:'}\n${JSON.stringify(line)}`
+export function explanationPrompt(line: string, language: Language = 'zh-CN', style?: ExplanationStyle): string {
+  const styles = language === 'zh-CN'
+    ? { simple: '用通俗短句重新解释，不用术语。', example: '以一个明确标注为假设的小例子解释实际影响。', deeper: '深入解释成立条件、边界和取舍。' }
+    : { simple: 'Explain in plain language without jargon.', example: 'Give a clearly hypothetical example showing the impact.', deeper: 'Explain the conditions, limits and trade-offs in depth.' }
+  return `${explanation[language]}\n${style ? styles[style] : ''}\n${language === 'zh-CN' ? '用户选择展开的提醒：' : 'The note the user chose to open:'}\n${JSON.stringify(line)}`
 }
