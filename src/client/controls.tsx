@@ -1,8 +1,9 @@
 import { useEffect, useState, useSyncExternalStore } from 'react'
 import type { Language } from '../core/config.js'
 import type { Control, Outcome, Status } from '../core/observation.js'
-import type { View } from '../core/state.js'
-import type { ResponseState, createSourceApi } from './api.js'
+import { parseExplanation } from '../core/parser.js'
+import type { HistoryEntry, View } from '../core/state.js'
+import type { HistoryApi, ResponseState, createSourceApi } from './api.js'
 import { copy, type CopyKey } from './i18n.js'
 
 const reasons: Record<Status['reason'], CopyKey> = {
@@ -32,8 +33,10 @@ export function createPanelStore() {
   return { update, usePanel: (id: string) => useSyncExternalStore(subscribe, () => entries.get(id) ?? empty) }
 }
 
+type EvidenceView = Pick<View, 'id' | 'step' | 'turn' | 'reference'>
+
 export function Evidence({ sessionId, view, source, language }: {
-  sessionId: string; view: View; source: ReturnType<typeof createSourceApi>; language: Language
+  sessionId: string; view: EvidenceView; source: ReturnType<typeof createSourceApi>; language: Language
 }) {
   const [open, setOpen] = useState(false)
   const [quote, setQuote] = useState('')
@@ -60,9 +63,93 @@ export function Evidence({ sessionId, view, source, language }: {
   </div>
 }
 
-export function Panel({ state, busy, language, close, control, saved, message, offline }: {
+export function Explanation({ text, className = 'dshysk-explanation' }: { text: string; className?: string }) {
+  const blocks = parseExplanation(text)
+  if (!blocks.length) return null
+  return <div className={className}>{blocks.map((block, index) =>
+    <section key={index}>
+      {block.title && <h4>{block.title}</h4>}
+      {block.lead && <p>{block.lead}</p>}
+      {block.sketch.length > 0 && <pre>{block.sketch.join('\n')}</pre>}
+      {block.caption && <p>{block.caption}</p>}
+    </section>)}</div>
+}
+
+function HistoryItem({ item, sessionId, source, language }: {
+  item: HistoryEntry; sessionId: string; source: ReturnType<typeof createSourceApi>; language: Language
+}) {
+  const t = (key: CopyKey) => copy(language, key)
+  const label = t(item.tag === 'Heads up' ? 'heads' : 'know')
+  const hasExplanation = !!item.explanation && parseExplanation(item.explanation).length > 0
+  return <li>
+    <details className="dshysk-history-item">
+      <summary>
+        <span className="dshysk-history-line">{item.line}</span>
+        <span className="dshysk-history-tag">{label}</span>
+      </summary>
+      <div className="dshysk-history-detail">
+        <p className="dshysk-history-full">{item.line}</p>
+        <div className="dshysk-history-meta">
+          <span>{label}</span>
+          {item.turn !== undefined && <span>{t('turn')} {item.turn}{item.step !== undefined && ` · ${t('step')} ${item.step}`}</span>}
+          <span>{new Date(item.shownAt).toLocaleString(language)}</span>
+        </div>
+        {hasExplanation ? <Explanation text={item.explanation ?? ''} /> : <p className="dshysk-history-empty">{t('historyNoExplanation')}</p>}
+        <Evidence sessionId={sessionId} view={item} source={source} language={language} />
+      </div>
+    </details>
+  </li>
+}
+
+function History({ sessionId, count, view, language, request, source }: {
+  sessionId: string; count: number; view?: View; language: Language; request: HistoryApi; source: ReturnType<typeof createSourceApi>
+}) {
+  const t = (key: CopyKey) => copy(language, key)
+  const [open, setOpen] = useState(false)
+  const [entries, setEntries] = useState<HistoryEntry[]>()
+  const [loading, setLoading] = useState(false)
+  const [failed, setFailed] = useState(false)
+  const [retry, setRetry] = useState(0)
+  // 当前提醒的内容变化时刷新已打开的列表；列表折叠时不发请求。
+  const marker = view ? [view.id, view.kind, view.language ?? '', view.explanation?.length ?? 0, view.style ?? '', view.styleFailed ? 1 : 0].join(':') : ''
+  useEffect(() => {
+    if (!open) return
+    const controller = new AbortController()
+    setLoading(true)
+    setFailed(false)
+    void request(sessionId, AbortSignal.any([controller.signal, AbortSignal.timeout(8000)]))
+      .then(list => {
+        if (controller.signal.aborted) return
+        setEntries(list)
+        setLoading(false)
+      }, () => {
+        if (controller.signal.aborted) return
+        setFailed(true)
+        setLoading(false)
+      })
+    return () => controller.abort()
+  }, [open, sessionId, count, marker, retry, request])
+  return <details className="dshysk-history" onToggle={event => setOpen(event.currentTarget.open)}>
+    <summary>
+      <strong>{t('history')} · {count.toLocaleString(language)}</strong>
+      <span>{t('historyHelp')}</span>
+    </summary>
+    <div className="dshysk-history-body">
+      {failed && <div className="dshysk-history-state" role="status"><span>{t('historyError')}</span>
+        <button type="button" onClick={() => setRetry(value => value + 1)}>{t('retry')}</button></div>}
+      {!failed && loading && !entries && <p className="dshysk-history-state" role="status">{t('historyLoading')}</p>}
+      {!failed && entries && !entries.length && <p className="dshysk-history-state" role="status">{t('historyEmpty')}</p>}
+      {!failed && !!entries?.length && <ol className="dshysk-history-list">
+        {entries.map(item => <HistoryItem key={item.id} item={item} sessionId={sessionId} source={source} language={language} />)}
+      </ol>}
+    </div>
+  </details>
+}
+
+export function Panel({ state, busy, language, close, control, saved, message, offline, sessionId, history, source }: {
   state?: ResponseState; busy: boolean; language: Language; close: () => void; offline: boolean
   control: (command: Control) => void; saved: (action: 'restore' | 'remove', id: string) => void; message: string
+  sessionId: string; history: HistoryApi; source: ReturnType<typeof createSourceApi>
 }) {
   const t = (key: CopyKey) => copy(language, key)
   const status = state?.status
@@ -104,6 +191,8 @@ export function Panel({ state, busy, language, close, control, saved, message, o
             : [t('tokensIn') + ' ' + number(usage.input), t('tokensOut') + ' ' + number(usage.output),
               usage.reported < usage.generations && t('partial')].filter(Boolean).join(' · ')}</span></div>
         </div>
+        <History sessionId={sessionId} count={state?.historyCount ?? 0} view={state?.view} language={language}
+          request={history} source={source} />
         <div className="dshysk-metric"><strong>{t('later')} · {state?.later?.length ?? 0}</strong><span>{t('laterHelp')}</span></div>
         {!!state?.later?.length && restoreBlocked && <p className="dshysk-status">{t('restoreHint')}</p>}
         {state?.later?.map(item => <div className="dshysk-later" key={item.id}>

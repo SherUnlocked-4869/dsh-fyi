@@ -65,6 +65,7 @@ async function fixture(pending = false, settings: Partial<Settings> = {}) {
     method: 'POST', headers, body: typeof input === 'string' ? input : JSON.stringify(input),
   }))
   const read = async () => (await api({ sessionId: 'main' })).json()
+  const history = async (input: unknown) => api(input, { 'content-type': 'application/json' }, '/api/dsh-fyi/history')
   const topics = async (input: unknown = { action: 'read' }) => api(input, { 'content-type': 'application/json' }, '/api/dsh-fyi/topics')
   const flush = async () => { await read(); await new Promise(resolve => setTimeout(resolve, 0)); await read() }
   const run = async (agent: Agent, step: number) => {
@@ -83,7 +84,7 @@ async function fixture(pending = false, settings: Partial<Settings> = {}) {
     }) as GenerateOptions
     await ctx.agents.withInitiator(agent, async () => { for await (const _ of ctx.llm.stream(options)) {} })
   }
-  return { ctx, fiber, load, agents, api, topics, read, run, requests, prompts, release, flush, close, state: () => state }
+  return { ctx, fiber, load, agents, api, history, topics, read, run, requests, prompts, release, flush, close, state: () => state }
 }
 
 describe('Host 原生事件和接口', () => {
@@ -167,6 +168,37 @@ describe('Host 原生事件和接口', () => {
     expect(f.requests.filter(request => request.observer)).toHaveLength(0)
     await f.fiber.dispose()
     expect(f.close).toHaveBeenCalledTimes(1)
+  })
+  it('提示历史按需返回，并在提醒关闭后仍可读取原句', async () => {
+    const f = await fixture(false, { schedule: 'manual' })
+    const online = { sessionId: 'main', clientId: 'browser', visible: true, locale: 'zh-CN' }
+    await f.api(online)
+    await f.run(f.agents[0]!, 1)
+    expect((await f.read()).historyCount).toBe(0)
+    expect(await (await f.history({ sessionId: 'main' })).json()).toEqual({ history: [] })
+    const manual = await f.api({ sessionId: 'main', control: 'manual', turn: 1 })
+    expect(manual.status).toBe(200)
+    expect((await manual.json()).accepted).toBe(true)
+    await f.flush()
+    const { view } = await f.read()
+    expect((await f.read()).historyCount).toBe(1)
+    const listed = await f.history({ sessionId: 'main' })
+    expect(listed.headers.get('cache-control')).toBe('no-store')
+    expect(await listed.json()).toMatchObject({ history: [{
+      id: view.id, line: view.line, tag: view.tag, explanation: view.explanation, turn: 1, step: 1,
+      reference: expect.objectContaining({ role: 'user', message: expect.any(String) }),
+    }] })
+    const known = await f.api({ sessionId: 'main', viewId: view.id, action: 'known' })
+    expect(known.status).toBe(200)
+    expect((await known.json()).accepted).toBe(true)
+    expect((await f.read()).view).toBeUndefined()
+    expect((await f.read()).historyCount).toBe(1)
+    expect(await (await f.api({ sessionId: 'main', viewId: view.id, action: 'source' })).json()).toEqual({ quote: 'test task' })
+    for (const [input, status] of [
+      [{ sessionId: 'main', extra: true }, 400], [{ sessionId: '' }, 400],
+      [{ sessionId: 'missing' }, 404], [{ sessionId: 'child' }, 404],
+    ] as const) expect((await f.history(input)).status).toBe(status)
+    expect((await f.history('{')).status).toBe(400)
   })
   it.each([
     ['{', 400],

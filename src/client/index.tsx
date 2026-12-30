@@ -15,7 +15,7 @@ import { defaults, languageOf, type Language, type Settings } from '../core/conf
 import type { Scope, TopicList, Topics } from '../core/state.js'
 import type { Control } from '../core/observation.js'
 import { copy, type CopyKey } from './i18n.js'
-import { createApi, createSourceApi, createSuggestionApi, createTopicsApi, type Fetch, type ResponseState } from './api.js'
+import { createApi, createHistoryApi, createSourceApi, createSuggestionApi, createTopicsApi, type Fetch, type ResponseState } from './api.js'
 import { createPanelStore, Evidence, Panel } from './controls.js'
 import { styles } from './styles.js'
 import { InputSuggestion } from './suggestion.js'
@@ -29,6 +29,7 @@ export function apply(ctx: Context): void {
   const api = createApi(fetcher)
   const topicsApi = createTopicsApi(fetcher)
   const source = createSourceApi(fetcher)
+  const history = createHistoryApi(fetcher)
   const suggestionApi = createSuggestionApi(fetcher)
   const panels = createPanelStore()
   const useSettings = () => {
@@ -211,6 +212,7 @@ export function apply(ctx: Context): void {
     const blocks = view?.kind === 'explained' ? parseExplanation(view.explanation ?? '') : []
     if (panel.open && enabled) return <div className="dshysk-anchor">
       <Panel state={state} language={language} busy={busy} close={closePanel} message={message} offline={offline}
+        sessionId={props.sessionId} history={history} source={source}
         control={command => { void act('', undefined, command) }} saved={(action, id) => { void act(action, id) }} />
     </div>
     if (!view || !enabled) return null

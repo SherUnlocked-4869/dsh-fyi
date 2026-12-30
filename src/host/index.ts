@@ -44,6 +44,7 @@ const suggestionRequestSchema = z.object({
   sessionId: z.string().min(1).max(256),
   locale: z.string().min(1).max(64).optional(),
 }).strict()
+const historyRequestSchema = z.object({ sessionId: z.string().min(1).max(256) }).strict()
 
 class RequestError extends Error {
   constructor(message: string, readonly status = 400) { super(message) }
@@ -189,6 +190,21 @@ export async function apply(ctx: Context, config: LiveConfig): Promise<void> {
     suggestions.forget(session.id)
   })
   ctx.inject(['connection'], child => {
+    child.connection.fetch.register({
+      path: '/api/dsh-fyi/history', methods: ['POST'], requestBody: 'streaming',
+      fetch: async request => {
+        try {
+          const input = historyRequestSchema.parse(await body(request))
+          const session = sessionOf(input.sessionId)
+          if (!session || session.header.origin === 'subagent') return Response.json({ error: '会话不存在。' }, { status: 404 })
+          return Response.json({ history: await engine.history(input.sessionId) }, { headers: { 'cache-control': 'no-store' } })
+        } catch (error) {
+          if (error instanceof RequestError) return Response.json({ error: error.message }, { status: error.status })
+          if (error instanceof z.ZodError || error instanceof SyntaxError) return Response.json({ error: '请求字段无效。' }, { status: 400 })
+          return Response.json({ error: '无法读取提示记录。' }, { status: 500 })
+        }
+      },
+    })
     child.connection.fetch.register({
       path: '/api/dsh-fyi/topics', methods: ['POST'], requestBody: 'streaming',
       fetch: async request => {

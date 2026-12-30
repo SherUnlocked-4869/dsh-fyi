@@ -14,6 +14,7 @@ A task reminder plugin for DeepSeek Harness. It observes the existing conversati
 - **See the source.** Check the original excerpt and distinguish the step that produced it from the step when FYI noticed it.
 - **Set the pace.** Open FYI in the composer to check now, pause a turn, mute a session, review usage, or reopen saved notes.
 - **Ask for another explanation.** Request a simpler version, an example, or more depth. You can also bring the displayed text into an empty draft and decide whether to send it.
+- **Review past notes.** Open **Session notes** in the FYI panel to expand each note from this session, including its explanation and source.
 - **Manage topics.** Keep projects separate by default, share general knowledge explicitly, and search or forget individual topics.
 - **Predict the next instruction.** After an assistant reply, an empty composer can show a suggested next message. Press **Tab** to fill it as an editable draft; nothing is sent until you submit it.
 
@@ -69,10 +70,10 @@ npm pack
 Add the generated package to your Harness profile:
 
 ```sh
-  dsh plugin --profile web add -w /absolute/path/dsh-fyi-0.7.0.tgz
+  dsh plugin --profile web add -w /absolute/path/dsh-fyi-0.8.0.tgz
 ```
 
-Replace `web` with the target profile and use the absolute path to your local package. The `-w` flag allows pnpm to install in the profile's workspace root. Desktop users can use the plugin installer or bundled CLI. Restart the profile, then look for **Notes per turn** in **Settings → FYI**. A prebuilt package needs no compilation. Git installs run `prepare` and may require build approval in pnpm 10 or later.
+Replace `web` with the target profile and use the absolute path to your local package. The `-w` flag allows pnpm to install in the profile's workspace root. Desktop users can use the plugin installer or bundled CLI. Restart the profile, confirm FYI under **Settings → FYI**, and look for **Session notes** in the FYI panel. A prebuilt package needs no compilation. Git installs run `prepare` and may require build approval in pnpm 10 or later.
 
 ### Upgrading
 
@@ -85,6 +86,7 @@ Start a task in a web or desktop session with a composer. The default first auto
 | Control | What it does |
 | --- | --- |
 | FYI → Observation status | Shows the current step, why a check is waiting or skipped, the next opportunity, the latest result, checks and notes against their limits, and usage for the turn |
+| FYI → Session notes | A collapsed list of up to 200 notes from this session, newest first. Open the list, then expand any note for its full text, explanation, display time, turn/step, and source |
 | Pause this turn / Mute this session | Cancels an active check and stops new observations for this session. A pause lifts on the next turn. A mute lasts across turns. Resume at any time |
 | View source | Expands a uniquely matched excerpt from a user message, assistant reply, or tool result. Without a reliable match, FYI shows only the observation location |
 | Learn more → More options | Reuses an available explanation. Simplify, Give an example, and Go deeper each make another request. An unsuccessful rewrite keeps the previous explanation |
@@ -129,6 +131,8 @@ Reaching either limit stops both manual and automatic checks. Changing a limit k
 
 In **Topic history**, choose a scope to search both lists, forget one topic, or confirm clearing a list. Each list holds up to 50 recent topics. Both lists suppress duplicates. Forget removes a matching topic from both lists in the selected scope. Other scopes keep their entries. Clearing just one list, removing a saved note, or dismissing it does not guarantee another reminder.
 
+**Session notes** stays collapsed by default in the observation panel, and its contents are requested only when the list is opened. Expand any entry for the full note, any existing explanation, its display time, turn/step, and a source excerpt verified on demand. Dismissing a note, saving or removing it from Read later, and clearing topic history do not delete it. Each session keeps the latest 200 entries and clears them when the session is disposed. On upgrade, the current note and saved notes still held by older state are added to the history.
+
 ## How it works
 
 With the default interval of six, consecutive quiet or duplicate results produce the following opportunities when all other conditions allow.
@@ -153,7 +157,7 @@ The panel shows check and note counts alongside their limits. It also lists manu
 
 **Input suggestions add an extra model call** after eligible replies and may incur provider charges even though they do not appear in the session log or the FYI usage counters. The same session context and observer model route are sent as for a check. The suggestion and its cache stay in memory; no suggestion text is persisted.
 
-The Harness storage domain holds notes, explanations, topics, counters, source locations, and interaction state. Full request snapshots stay in memory. Opening a source verifies the excerpt against the original message again. FYI keeps no separate persistent copy of the source quote. Sensitive-text filters can miss values and do not redact the context sent to the provider. Check important conclusions against the original conversation.
+The Harness storage domain holds notes, explanations, session note history, topics, counters, source locations, and interaction state. Full request snapshots stay in memory. Opening a source verifies the excerpt against the original message again. FYI keeps no separate persistent copy of the source quote. Sensitive-text filters can miss values and do not redact the context sent to the provider. Check important conclusions against the original conversation.
 
 ## Development and contributing
 
@@ -170,7 +174,7 @@ npm run check
 npm run test:browser
 ```
 
-Open the printed URL and click “运行回归” (Run regression). The default port is 3100, configurable through `YSK_TEST_PORT`. This page uses real components with mock APIs and does not connect to actual sessions; it now covers the input-suggestion ghost, Tab acceptance without sending, dismissal, visibility, and the settings switch. Model quality, usage, and compatibility still need validation in the target Harness.
+Open the printed URL and click “运行回归” (Run regression). The default port is 3100, configurable through `YSK_TEST_PORT`. This page uses real components with mock APIs and does not connect to actual sessions; it now covers the session-note list, the input-suggestion ghost, Tab acceptance without sending, dismissal, visibility, and the settings switch. Model quality, usage, and compatibility still need validation in the target Harness.
 
 | Directory | Responsibility |
 | --- | --- |

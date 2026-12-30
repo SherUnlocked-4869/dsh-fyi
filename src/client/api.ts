@@ -1,10 +1,11 @@
 import { z } from 'zod'
-import { scopeSchema, topicsSchema, viewSchema, type TopicList, type Topics } from '../core/state.js'
+import { historyEntrySchema, scopeSchema, topicsSchema, viewSchema, type HistoryEntry, type TopicList, type Topics } from '../core/state.js'
 import { statusSchema } from '../core/observation.js'
 export const responseSchema = z.object({
   enabled: z.boolean(), pollIntervalMs: z.number().min(500).max(10_000),
   view: viewSchema.optional(), accepted: z.boolean().optional(), canExplain: z.boolean().optional(),
   status: statusSchema.optional(), later: z.array(viewSchema.pick({ id: true, line: true })).optional(),
+  historyCount: z.number().int().nonnegative().optional(),
 })
 export type ResponseState = z.infer<typeof responseSchema>
 export type Fetch = (input: string | URL, init?: RequestInit) => Promise<Response>
@@ -31,6 +32,17 @@ export function createApi(fetcher: Fetch) {
   }
 }
 export type Api = ReturnType<typeof createApi>
+export function createHistoryApi(fetcher: Fetch) {
+  return async (sessionId: string, signal: AbortSignal): Promise<HistoryEntry[]> => {
+    const response = await fetcher('/api/dsh-fyi/history', {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ sessionId }), signal, credentials: 'same-origin',
+    })
+    if (!response.ok) throw new Error('提示记录接口不可用。')
+    return z.object({ history: z.array(historyEntrySchema) }).parse(await response.json()).history
+  }
+}
+export type HistoryApi = ReturnType<typeof createHistoryApi>
 export function createSourceApi(fetcher: Fetch) {
   return async (sessionId: string, viewId: string, signal: AbortSignal) => {
     const response = await fetcher('/api/dsh-fyi', { method: 'POST', headers: { 'content-type': 'application/json' },

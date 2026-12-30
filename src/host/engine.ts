@@ -3,7 +3,8 @@ import type { GenerateOptions } from '@deepseek-ai/dsh-llm'
 import { languageOf, type Language, type Settings } from '../core/config.js'
 import { limitExplanation, parseExplanation, parseProposal } from '../core/parser.js'
 import { explanationPrompt, observerPrompt } from '../core/prompts.js'
-import { archive, backoff, interrupted, replaceSession, restoreObservations, topicKey, type ExplanationStyle, type Observation, type Scope,
+import { archive, backoff, interrupted, remember, replaceSession, restoreHistory, restoreObservations, topicKey,
+  type ExplanationStyle, type HistoryEntry, type Observation, type Scope,
   type SessionState, type State, type TopicList, type Topics, type View } from '../core/state.js'
 import { dueStep, emptyUsage, nextStep, reachedLimit, type Control, type Status, type Usage } from '../core/observation.js'
 import { excerpt, locateSource, type Frame } from './references.js'
@@ -56,7 +57,7 @@ export class Engine {
   private closed = false
   constructor(private state: State, private ports: Ports) {
     // 检查和提醒计数独立保存，不随最多 32 条提醒视图一起淘汰。
-    this.state = { ...state, observations: restoreObservations(state) }
+    this.state = { ...state, observations: restoreObservations(state), sessions: state.sessions.map(restoreHistory) }
     this.settingsKey = JSON.stringify(ports.settings())
     for (const session of state.sessions) if (session.view?.kind === 'asked') this.armFeedback(session.id, session.view)
   }
@@ -74,7 +75,8 @@ export class Engine {
     return this.state.sessions.find(session => session.id === id) ?? { id }
   }
   private async put(session: SessionState): Promise<void> {
-    await this.commit(replaceSession(this.state, session, this.ports.now()))
+    const next = session.view ? remember(session, session.view) : session
+    await this.commit(replaceSession(this.state, next, this.ports.now()))
   }
   private cancel(id: string): void {
     const job = this.jobs.get(id)
@@ -353,7 +355,8 @@ export class Engine {
       const view: View = { id: randomUUID(), kind: 'offer', line: proposal.line, tag: proposal.tag,
         explanation: proposal.explanation, shownAt: this.ports.now(), promptsSurvived: 0, expanded: false,
         language, turn, step, reference, scope: scope.id }
-      await this.commit(replaceSession(next, { ...current, offeredTurn: turn, view }, this.ports.now()))
+      const offered = { ...current, offeredTurn: turn, view }
+      await this.commit(replaceSession(next, remember(offered, view), this.ports.now()))
     })
     return true
   }
@@ -427,7 +430,8 @@ export class Engine {
         await this.put(session)
       }
       return { enabled: settings.enabled, pollIntervalMs: settings.pollIntervalMs,
-        ...(settings.enabled ? { status: this.status(id), later: session.later?.map(({ id, line }) => ({ id, line })) } : {}),
+        ...(settings.enabled ? { status: this.status(id), historyCount: session.history?.length ?? 0,
+          later: session.later?.map(({ id, line }) => ({ id, line })) } : {}),
         ...(settings.enabled && session.view ? { view: session.view,
           canExplain: session.view.kind === 'explained' || !!this.source(id, session.view) || this.reusable(id, session.view) } : {}) }
     })
@@ -435,10 +439,15 @@ export class Engine {
 
   evidence(id: string, viewId: string): Promise<string | undefined> {
     return this.enqueue(async () => {
-      const view = this.session(id).view
+      const session = this.session(id)
+      const view = session.view?.id === viewId ? session.view : session.history?.find(item => item.id === viewId)
       if (this.closed || !this.sync().enabled || !view?.reference || view.id !== viewId) return
-      return excerpt(this.ports.messages?.(id) ?? this.source(id, view)?.messages ?? [], view.reference)
+      const source = session.view?.id === view.id ? this.source(id, session.view)?.messages : undefined
+      return excerpt(this.ports.messages?.(id) ?? source ?? [], view.reference)
     })
+  }
+  history(id: string): Promise<HistoryEntry[]> {
+    return this.enqueue(async () => structuredClone(this.session(id).history ?? []))
   }
 
   scopes(): Promise<Scope[]> {
@@ -564,8 +573,8 @@ export class Engine {
       const session = this.session(id)
       const next = { ...this.state, observations: this.state.observations!.filter(item => item.id !== id),
         controls: this.state.controls?.filter(item => item.id !== id) }
-      if (session.view || session.offeredTurn !== undefined || session.observationTurn !== undefined) {
-        await this.commit(replaceSession(next, { ...session, view: undefined, offeredTurn: undefined,
+      if (session.view || session.history !== undefined || session.offeredTurn !== undefined || session.observationTurn !== undefined) {
+        await this.commit(replaceSession(next, { ...session, view: undefined, history: undefined, offeredTurn: undefined,
           observationTurn: undefined, observationChecks: undefined }, this.ports.now()))
       } else if (next.observations.length !== this.state.observations!.length || next.controls?.length !== this.state.controls?.length) await this.commit(next)
     })

@@ -2,7 +2,7 @@ import { createRoot } from 'react-dom/client'
 import { useSyncExternalStore } from 'react'
 import { apply } from '../../src/client/index.js'
 import { defaults } from '../../src/core/config.js'
-import type { View } from '../../src/core/state.js'
+import type { HistoryEntry, View } from '../../src/core/state.js'
 
 const pause = () => new Promise(resolve => setTimeout(resolve, 30))
 const waitFor = async (check: () => unknown, message: string) => {
@@ -37,10 +37,21 @@ async function fixture(demo = false) {
     explanation: '**为什么会重复？**\n前 37 条订单已提交，第 38 条才失败。整批重试会再次处理已入库的订单。\n**如何继续？**\n先核对已提交的订单编号，再从失败处继续，或按订单编号去重。' }
   if (english) view = { ...view, line: 'Retrying the entire import could duplicate the first 37 orders.',
     explanation: '**The earlier orders were saved**\nValidation failed on row 38, after the first 37 orders were committed. A full retry processes them again.\n**Resuming safely**\nCheck the saved order IDs, then resume at row 38 or skip existing IDs.' }
+  const entry = (item: View): HistoryEntry => ({
+    id: item.id, line: item.line, tag: item.tag, shownAt: item.shownAt,
+    ...(item.explanation !== undefined ? { explanation: item.explanation } : {}),
+    ...(item.turn !== undefined ? { turn: item.turn } : {}),
+    ...(item.step !== undefined ? { step: item.step } : {}),
+    ...(item.reference ? { reference: item.reference } : {}),
+  })
+  let history: HistoryEntry[] = [entry(view!),
+    { id: 'older-note', line: '较早的提醒。', tag: 'You should know', explanation: '**较早的说明**\n较早的详细解释。', shownAt: Date.now() - 60_000, turn: 1, step: 3 }]
+  const rememberHistory = (item: View) => { history = [entry(item), ...history.filter(row => row.id !== item.id)] }
   const requests: Record<string, unknown>[] = []
   let topics = { seen: ['最近展示的主题。', '另一个展示主题。'], known: ['已经了解的主题。'] }
   let topicsFail = false
   let saveFail = false
+  let historyFail = false
   let actionGate: ReturnType<typeof gate> | undefined
   let pollGate: ReturnType<typeof gate> | undefined
   let holdPoll = false
@@ -63,6 +74,7 @@ async function fixture(demo = false) {
   const atReminderLimit = () => !demo && formState.value.maxRemindersPerTurn > 0 && reminders >= formState.value.maxRemindersPerTurn
   const response = () => ({
     enabled: formState.value.enabled, pollIntervalMs: interval, canExplain, ...(view ? { view: structuredClone(view) } : {}),
+    historyCount: history.length,
     later: later.map(({ id, line }) => ({ id, line })),
     status: { turn: demo && !view ? 2 : 1, step: 7, next: !view && !paused && !muted && !atReminderLimit() ? 13 : undefined,
       reason: paused ? 'paused' : muted ? 'muted' : view ? 'active' : atReminderLimit() ? 'offered' : 'ready',
@@ -75,6 +87,10 @@ async function fixture(demo = false) {
   Object.assign(globalThis, { __DSH_TRANSPORT__: { fetch: async (input: unknown, init: RequestInit) => {
     const body = JSON.parse(init.body as string)
     requests.push({ ...body, path: input })
+    if (input === '/api/dsh-fyi/history') {
+      if (historyFail) return Response.json({ error: 'failed' }, { status: 500 })
+      return Response.json({ history: structuredClone(history) })
+    }
     if (input === '/api/dsh-fyi/suggest') {
       suggestionRequests.push({ ...body })
       await suggestionGate?.promise
@@ -95,7 +111,7 @@ async function fixture(demo = false) {
       if (body.action === 'later' && view) { later.unshift(view); view = undefined }
       if (body.action === 'restore') view = later.shift()
       if (body.action === 'remove') later = []
-      if (body.action === 'example' && view) view = { ...view, explanation: '举例后的说明。' }
+      if (body.action === 'example' && view) { view = { ...view, explanation: '举例后的说明。' }; rememberHistory(view) }
       if (body.action === 'known' || body.action === 'chat-confirm') view = undefined
       return Response.json({ ...response(), accepted: true })
     }
@@ -104,7 +120,8 @@ async function fixture(demo = false) {
       muted = body.control === 'mute'
       if (body.control === 'manual') {
         reminders++
-        view = { id: 'manual-result', kind: 'offer', tag: 'Heads up', line: '手动观察结果。', shownAt: 0, promptsSurvived: 0, expanded: false }
+        view = { id: 'manual-result', kind: 'offer', tag: 'Heads up', line: '手动观察结果。', shownAt: Date.now(), promptsSurvived: 0, expanded: false }
+        rememberHistory(view)
       }
       return Response.json({ ...response(), accepted: true })
     }
@@ -175,6 +192,7 @@ async function fixture(demo = false) {
     topics: () => structuredClone(topics),
     failTopics: value => { topicsFail = value },
     failSave: () => { saveFail = true },
+    failHistory: (value: boolean) => { historyFail = value },
     preset: async (field: string, value: string) => {
       const select = document.querySelector<HTMLSelectElement>(`#settings select[id$="-${field}"]`)!
       select.value = value
@@ -271,6 +289,52 @@ const tests: [string, (f: Awaited<ReturnType<typeof fixture>>) => Promise<void>]
     await f.panel()
     await f.click('移除')
     assert(!document.querySelector('.dshysk-later'), '没有移除记录')
+  }],
+  ['观察状态默认折叠本会话提示，展开后按需加载并逐条查看详情', async f => {
+    await f.click('已了解')
+    await f.panel()
+    const section = document.querySelector<HTMLDetailsElement>('.dshysk-history')!
+    assert(section && !section.open, '提示列表默认应折叠')
+    assert(section.textContent?.includes('本会话提示 · 2'), '提示数量不正确')
+    assert(!f.requests.some(item => item.path === '/api/dsh-fyi/history'), '折叠时不应加载提示记录')
+    section.querySelector<HTMLElement>('summary')!.click()
+    await pause(); await pause()
+    assert(section.open, '列表没有展开')
+    assert(f.requests.some(item => item.path === '/api/dsh-fyi/history' && item.sessionId === 'isolated-test'), '展开后未读取本会话提示')
+    const items = [...section.querySelectorAll<HTMLDetailsElement>('.dshysk-history-item')]
+    assert(items.length === 2 && items.every(item => !item.open), '提示列表数量或默认折叠不正确')
+    assert(items[0]?.textContent?.includes('隔离测试提醒。') && items[1]?.textContent?.includes('较早的提醒。'), '提示列表顺序不正确')
+    items[0]!.querySelector<HTMLElement>('summary')!.click()
+    await pause()
+    assert(items[0]!.open && items[0]!.textContent?.includes('说明标题') && items[0]!.textContent?.includes('只测试客户端行为'), '提醒详情未展开')
+    assert(items[0]!.textContent?.includes('轮次 1') && items[0]!.textContent?.includes('步骤 7'), '详情缺少展示位置')
+    items[1]!.querySelector<HTMLElement>('summary')!.click()
+    await pause()
+    assert(items[1]!.textContent?.includes('较早的详细解释'), '较早提示的解释未显示')
+    assert(items[0]!.open, '打开另一条提示不应关闭当前详情')
+    const source = items[0]!.querySelector<HTMLButtonElement>('.dshysk-source button')!
+    assert(source, '提醒详情缺少依据入口')
+    source.click()
+    await pause(); await pause()
+    assert(items[0]!.querySelector('.dshysk-quote')?.textContent?.includes('测试依据，已提交 37 行'), '历史提醒没有读取依据')
+    assert(f.requests.some(item => item.action === 'source' && item.viewId === 'test-note'), '依据请求未携带历史提醒标识')
+    document.querySelector<HTMLButtonElement>('.dshysk-panel .dshysk-collapse')!.click()
+    await pause()
+    await f.panel()
+    assert(!document.querySelector<HTMLDetailsElement>('.dshysk-history')!.open, '重新打开面板后列表应恢复折叠')
+    assert(!document.querySelector('.dshysk-history-item'), '折叠时不应保留已加载列表')
+  }],
+  ['提示记录加载失败可重试，并继续展示完整列表', async f => {
+    f.failHistory(true)
+    await f.panel()
+    const section = document.querySelector<HTMLDetailsElement>('.dshysk-history')!
+    section.querySelector<HTMLElement>('summary')!.click()
+    await pause(); await pause()
+    assert(section.textContent?.includes('提示记录加载失败'), '缺少加载失败提示')
+    f.failHistory(false)
+    section.querySelector<HTMLButtonElement>('.dshysk-history-state button')!.click()
+    await pause(); await pause()
+    assert(section.querySelectorAll('.dshysk-history-item').length === 2, '重试后未加载提示')
   }],
   ['主题搜索覆盖两个列表，筛选时不允许整表清空', async f => {
     await f.search('.dshysk-topics input[type=search]', '了解')

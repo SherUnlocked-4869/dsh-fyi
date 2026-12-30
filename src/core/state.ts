@@ -31,6 +31,15 @@ export const viewSchema = z.object({
   reopened: z.boolean().optional(),
 })
 export type View = z.infer<typeof viewSchema>
+export const historyLimit = 200
+export const historyEntrySchema = z.object({
+  id: z.string(), line: z.string(), tag: z.enum(['You should know', 'Heads up']),
+  explanation: z.string().optional(), shownAt: z.number(),
+  turn: z.number().optional(), step: z.number().optional(),
+  language: z.enum(['zh-CN', 'en-US']).optional(),
+  reference: referenceSchema.optional(), scope: z.string().optional(),
+})
+export type HistoryEntry = z.infer<typeof historyEntrySchema>
 export const sessionSchema = z.object({
   id: z.string(),
   offeredTurn: z.number().optional(),
@@ -39,6 +48,7 @@ export const sessionSchema = z.object({
   observationChecks: z.number().int().nonnegative().optional(),
   view: viewSchema.optional(),
   later: z.array(viewSchema).max(10).optional(),
+  history: z.array(historyEntrySchema).max(historyLimit).optional(),
   ignored: z.number().optional(),
   skip: z.number().optional(),
 })
@@ -111,6 +121,38 @@ export function interrupted(view: View): View {
 export function archive(session: SessionState, view: View): SessionState {
   const entry = interrupted(view)
   return { ...session, view: undefined, later: [entry, ...(session.later ?? []).filter(v => v.id !== view.id)].slice(0, 10) }
+}
+
+function entryOf(view: View, previous?: HistoryEntry): HistoryEntry {
+  const explanation = view.explanation ?? previous?.explanation
+  return {
+    id: view.id, line: view.line, tag: view.tag, shownAt: view.shownAt,
+    ...(explanation !== undefined ? { explanation } : {}),
+    ...(view.turn !== undefined ? { turn: view.turn } : {}),
+    ...(view.step !== undefined ? { step: view.step } : {}),
+    ...(view.language !== undefined ? { language: view.language } : {}),
+    ...(view.reference ? { reference: view.reference } : {}),
+    ...(view.scope !== undefined ? { scope: view.scope } : {}),
+  }
+}
+
+// 暂时的反馈卡不是新提醒；只记录和更新有内容的提醒，保留先前的解释。
+export function remember(session: SessionState, view: View): SessionState {
+  if (view.kind === 'asked') return session
+  const previous = session.history?.find(item => item.id === view.id)
+  const entry = entryOf(view, previous)
+  const history = [entry, ...(session.history ?? []).filter(item => item.id !== view.id)]
+    .sort((a, b) => b.shownAt - a.shownAt).slice(0, historyLimit)
+  return { ...session, history }
+}
+
+// 升级时把仍保留在当前提醒或稍后看的旧记录补入历史。
+export function restoreHistory(session: SessionState): SessionState {
+  if (session.history !== undefined) return session
+  const views = [...(session.view ? [session.view] : []), ...(session.later ?? [])]
+    .filter(view => view.kind !== 'asked')
+  if (!views.length) return session
+  return views.reduce(remember, { ...session } as SessionState)
 }
 
 export function replaceSession(state: State, session: SessionState, now: number): State {
