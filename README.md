@@ -37,6 +37,24 @@ A task reminder plugin for DeepSeek Harness. It observes the existing conversati
 
 Development dependencies are locked to `0.4.0-rc.1`; CI verifies against the same version. The compatibility range covers the 0.4 series; the 0.3 and earlier series are no longer supported. Preview APIs may still change, so re-run the checks after upgrading Desktop. Profiles without a supported input area do not start automatic observation.
 
+### Install from npm
+
+The plugin is published to npm. Add it to the target profile:
+
+```sh
+dsh plugin --profile web add -w dsh-fyi
+```
+
+Restart the profile and look for **Settings → FYI**. The profile records the plugin as a registry dependency, so when a newer version is published you can choose **Update** on its plugin page, or upgrade from the command line:
+
+```sh
+dsh plugin --profile web add -w dsh-fyi@latest
+```
+
+Updates keep existing settings and topics. Desktop users can also install `dsh-fyi` through the plugin installer.
+
+If you previously installed from Git or a local tarball, reinstall once with the command above so the profile records a registry dependency; only then does the npm update become available.
+
 ### Build an installation package from source
 
 ```sh
