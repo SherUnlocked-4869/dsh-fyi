@@ -5,6 +5,13 @@ import { defaults } from '../../src/core/config.js'
 import type { View } from '../../src/core/state.js'
 
 const pause = () => new Promise(resolve => setTimeout(resolve, 30))
+const waitFor = async (check: () => unknown, message: string) => {
+  for (let index = 0; index < 40; index += 1) {
+    if (check()) return
+    await pause()
+  }
+  throw new Error(message)
+}
 const assert = (condition: unknown, message: string) => { if (!condition) throw new Error(message) }
 const gate = () => {
   let release!: () => void
@@ -14,6 +21,7 @@ async function fixture(demo = false) {
   let Card: any
   let SettingsPage: any
   let Toolbar: any
+  let Suggestion: any
   const cleanups: (() => void)[] = []
   const formListeners = new Set<() => void>()
   const localeListeners = new Set<() => void>()
@@ -36,9 +44,16 @@ async function fixture(demo = false) {
   let actionGate: ReturnType<typeof gate> | undefined
   let pollGate: ReturnType<typeof gate> | undefined
   let holdPoll = false
-  let input = { draft: '', attachmentIds: [] as string[], phase: 'plain' }
+  let input = { draft: '', attachmentIds: [] as string[], phase: 'plain', queue: [] as unknown[] }
   let allowInsertion = true
   let inserted = ''
+  let submitted = 0
+  let session = { running: false, subagent: null as null | object, removed: false }
+  let currentSessionId = 'isolated-test'
+  const suggestionRequests: Record<string, unknown>[] = []
+  let suggestionReply: string | null = '继续完成测试并更新文档。'
+  let suggestionFail = false
+  let suggestionGate: ReturnType<typeof gate> | undefined
   let interval = 10_000
   let canExplain = true
   let later: View[] = []
@@ -60,6 +75,12 @@ async function fixture(demo = false) {
   Object.assign(globalThis, { __DSH_TRANSPORT__: { fetch: async (input: unknown, init: RequestInit) => {
     const body = JSON.parse(init.body as string)
     requests.push({ ...body, path: input })
+    if (input === '/api/dsh-fyi/suggest') {
+      suggestionRequests.push({ ...body })
+      await suggestionGate?.promise
+      if (suggestionFail) return Response.json({ error: 'failed' }, { status: 500 })
+      return Response.json({ suggestion: suggestionReply })
+    }
     if (input === '/api/dsh-fyi/topics') {
       if (topicsFail) return Response.json({}, { status: 500 })
       if (body.action === 'scopes') return Response.json(demo ? [{ id: 'example', label: 'orders · 3ca201' }] : [])
@@ -110,6 +131,7 @@ async function fixture(demo = false) {
       register: (slot, component) => {
         if (slot.name === 'conversation.input.dock') Card = component
         else if (slot.name === 'conversation.input.right') Toolbar = component
+        else if (slot.name === 'conversation.input.overlay') Suggestion = component
         else SettingsPage = component
       },
     },
@@ -121,9 +143,19 @@ async function fixture(demo = false) {
   } as never)
   const card = createRoot(document.querySelector('#dock')!)
   const settings = createRoot(document.querySelector('#settings')!)
-  const render = () => card.render(<><Toolbar sessionId="isolated-test" /><Card sessionId="isolated-test"
-    useInput={selector => useSyncExternalStore(() => () => {}, () => selector(input))}
-    inputActions={{ captureInsertion: () => ({}), insertText: text => { if (!allowInsertion) return false; inserted = text; return true } }} /></>)
+  const suggestionRoot = createRoot(document.querySelector('#overlay')!)
+  const useInput = (selector: (value: typeof input) => unknown) => useSyncExternalStore(() => () => {}, () => selector(input))
+  const useSession = (selector: (value: typeof session) => unknown) => useSyncExternalStore(() => () => {}, () => selector(session))
+  const inputActions = { captureInsertion: () => ({}), insertText: (text: string) => { if (!allowInsertion) return false; inserted = text; return true }, submit: () => { submitted += 1 } }
+  const render = () => {
+    card.render(<><Toolbar sessionId={currentSessionId} /><Card sessionId={currentSessionId}
+      useInput={useInput}
+      inputActions={inputActions} /></>)
+    suggestionRoot.render(<Suggestion sessionId={currentSessionId}
+      useSession={useSession}
+      useInput={useInput}
+      inputActions={inputActions} />)
+  }
   render()
   settings.render(<SettingsPage />)
   await pause()
@@ -189,10 +221,19 @@ async function fixture(demo = false) {
     holdPoll: async () => { holdPoll = true; pollGate = gate(); document.dispatchEvent(new Event('visibilitychange')); await pause() },
     releasePoll: async () => { holdPoll = false; pollGate?.release(); await pause(); await pause() },
     input: async (patch: Partial<typeof input>) => { input = { ...input, ...patch }; render(); await pause() },
+    session: async (patch: Partial<typeof session>) => { session = { ...session, ...patch }; render(); await pause(); await pause() },
+    switchSession: async id => { currentSessionId = id; render(); await pause(); await pause() },
+    suggestions: () => suggestionRequests,
+    suggestionReply: (value: string | null) => { suggestionReply = value },
+    failSuggestion: (value: boolean) => { suggestionFail = value },
+    holdSuggestion: () => { suggestionGate = gate() },
+    releaseSuggestion: async () => { suggestionGate?.release(); suggestionGate = undefined; await pause(); await pause() },
+    submitted: () => submitted,
+    setInputSuggestions: async (value: boolean) => { await form.mutate([{ path: ['inputSuggestions'], value }]); await pause() },
     denyInsertion: () => { allowInsertion = false },
     inserted: () => inserted,
     unmount: () => card.unmount(),
-    dispose: () => { card.unmount(); settings.unmount(); cleanups.forEach(cleanup => cleanup()) },
+    dispose: () => { card.unmount(); settings.unmount(); suggestionRoot.unmount(); cleanups.forEach(cleanup => cleanup()) },
   }
 }
 const tests: [string, (f: Awaited<ReturnType<typeof fixture>>) => Promise<void>][] = [
@@ -494,6 +535,102 @@ const tests: [string, (f: Awaited<ReturnType<typeof fixture>>) => Promise<void>]
     f.holdAction(); await f.click('带回主会话'); f.unmount(); await f.releaseAction()
     assert(!f.inserted(), '卸载后仍插入输入')
     assert(!f.requests.some(request => request.action === 'chat-confirm'), '卸载后仍确认带回')
+  }],
+  ['回答结束后显示输入建议，Tab 仅填入草稿且不发送', async f => {
+    await f.session({ running: true }); await f.session({ running: false })
+    await waitFor(() => document.querySelector('[data-dsh-fyi-suggestion]'), '回答结束后没有显示输入建议')
+    const ghost = document.querySelector<HTMLElement>('[data-dsh-fyi-suggestion]')!
+    assert(ghost.textContent?.includes('继续完成测试并更新文档。'), '建议文本不正确')
+    assert(ghost.textContent?.includes('Tab'), '建议缺少 Tab 提示')
+    assert(f.suggestions().length === 1 && f.suggestions()[0]?.sessionId === 'isolated-test', '请求未携带会话')
+    assert(getComputedStyle(document.querySelector('#composer [data-composer-placeholder]')!).visibility === 'hidden', '建议显示时未隐藏占位文本')
+    const editor = document.querySelector<HTMLElement>('#composer [data-composer-input]')!
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true }))
+    await pause()
+    assert(f.inserted() === '', '焦点不在输入框时仍接受建议')
+    editor.focus()
+    assert(document.activeElement === editor, '无法聚焦测试输入框')
+    const event = new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true })
+    editor.dispatchEvent(event)
+    await pause()
+    assert(event.defaultPrevented, 'Tab 没有拦截原生焦点切换')
+    assert(f.inserted() === '继续完成测试并更新文档。', 'Tab 没有填入草稿')
+    assert(f.submitted() === 0, '按 Tab 不应发送消息')
+    assert(!document.querySelector('[data-dsh-fyi-suggestion]'), '接受后建议没有消失')
+    assert(getComputedStyle(document.querySelector('#composer [data-composer-placeholder]')!).visibility === 'visible', '接受后没有恢复占位文本')
+  }],
+  ['Esc、输入、切会话与关闭开关都会取消建议', async f => {
+    const show = async () => {
+      await f.session({ running: true }); await f.session({ running: false })
+      await waitFor(() => document.querySelector('[data-dsh-fyi-suggestion]'), '建议没有出现')
+    }
+    await show()
+    const editor = document.querySelector<HTMLElement>('#composer [data-composer-input]')!
+    editor.focus()
+    const escape = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })
+    editor.dispatchEvent(escape)
+    await pause()
+    assert(escape.defaultPrevented && !document.querySelector('[data-dsh-fyi-suggestion]'), 'Esc 没有关闭建议')
+    assert(f.inserted() === '' && f.submitted() === 0, 'Esc 不应写入或发送')
+    await show()
+    await f.input({ draft: '我自己写' })
+    assert(!document.querySelector('[data-dsh-fyi-suggestion]'), '输入后建议仍在')
+    assert(f.inserted() === '' && f.submitted() === 0, '输入不应接受建议')
+    await f.input({ draft: '' })
+    await show()
+    await f.switchSession('another-session')
+    assert(!document.querySelector('[data-dsh-fyi-suggestion]'), '切换会话后建议仍在')
+    await f.session({ running: true }); await f.session({ running: false })
+    await waitFor(() => document.querySelector('[data-dsh-fyi-suggestion]'), '新会话建议没有出现')
+    await f.setInputSuggestions(false)
+    assert(!document.querySelector('[data-dsh-fyi-suggestion]'), '关闭输入建议后仍在显示')
+    await f.session({ running: true }); await f.session({ running: false })
+    await pause(); await pause()
+    assert(!document.querySelector('[data-dsh-fyi-suggestion]'), '关闭输入建议后仍生成建议')
+    assert(f.suggestions().filter(request => request.sessionId === 'another-session').length === 1, '关闭后仍发起请求')
+  }],
+  ['已有草稿、附件、排队消息或非普通输入状态不显示建议', async f => {
+    for (const patch of [{ draft: '已有草稿' }, { attachmentIds: ['image'] }, { queue: [{}] }, { phase: 'claimed' }]) {
+      await f.input({ draft: '', attachmentIds: [], queue: [], phase: 'plain', ...patch })
+      await f.session({ running: true }); await f.session({ running: false })
+      await pause(); await pause()
+      assert(!document.querySelector('[data-dsh-fyi-suggestion]'), '不空闲时显示建议：' + JSON.stringify(patch))
+    }
+    assert(f.suggestions().length === 0, '不空闲时仍发起建议请求')
+  }],
+  ['页面隐藏时延后请求，恢复可见后显示建议', async f => {
+    const previous = Object.getOwnPropertyDescriptor(document, 'visibilityState')
+    try {
+      Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'hidden' })
+      await f.session({ running: true }); await f.session({ running: false })
+      await pause(); await pause()
+      assert(f.suggestions().length === 0 && !document.querySelector('[data-dsh-fyi-suggestion]'), '隐藏页面仍发起请求')
+      Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'visible' })
+      document.dispatchEvent(new Event('visibilitychange'))
+      await waitFor(() => document.querySelector('[data-dsh-fyi-suggestion]'), '恢复可见后没有显示建议')
+      assert(f.suggestions().length === 1, '恢复可见后未请求建议')
+    } finally {
+      if (previous) Object.defineProperty(document, 'visibilityState', previous)
+      else Reflect.deleteProperty(document, 'visibilityState')
+    }
+  }],
+  ['建议请求失败不显示错误也不阻塞输入', async f => {
+    f.failSuggestion(true)
+    await f.session({ running: true }); await f.session({ running: false })
+    await pause(); await pause(); await pause()
+    assert(!document.querySelector('[data-dsh-fyi-suggestion]'), '失败时仍显示建议')
+    assert(f.inserted() === '' && f.submitted() === 0, '失败建议不应影响输入')
+    f.failSuggestion(false)
+    await f.session({ running: true }); await f.session({ running: false })
+    await waitFor(() => document.querySelector('[data-dsh-fyi-suggestion]'), '失败后的下一次回答没有建议')
+  }],
+  ['设置页提供输入建议开关，默认开启', async f => {
+    const toggle = [...document.querySelectorAll<HTMLInputElement>('#settings input[type=checkbox]')]
+      .find(element => element.getAttribute('aria-label') === '输入建议')!
+    assert(toggle && toggle.checked, '缺少默认开启的输入建议开关')
+    toggle.click()
+    await pause(); await pause()
+    assert(f.settings().inputSuggestions === false, '输入建议开关没有保存')
   }],
 ]
 let preview: Awaited<ReturnType<typeof fixture>> | undefined

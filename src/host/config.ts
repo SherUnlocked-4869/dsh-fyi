@@ -16,4 +16,5 @@ export const Config = Schema.object({
   topicScope: Schema.union(['workspace', 'global']).default(defaults.topicScope).description('按工作区隔离或全局共享主题'),
   pollIntervalMs: Schema.number().min(500).max(10_000).step(1).default(2000).description('客户端状态刷新间隔（毫秒）'),
   presenceLeaseMs: Schema.number().min(20_000).max(120_000).step(1).default(20_000).description('客户端可展示状态的租期（毫秒）'),
+  inputSuggestions: Schema.boolean().default(defaults.inputSuggestions).description('回答结束后在输入框预测下一条指令'),
 }).volatile()

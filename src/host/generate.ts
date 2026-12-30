@@ -34,7 +34,7 @@ export async function generate(ctx: Context, snapshot: GenerateOptions, prompt: 
       if (result.usage) meter?.(result.usage)
     }
     if (result.finish?.kind !== 'stop' && result.finish?.kind !== 'tool-calls') {
-      throw new Error('观察模型未正常完成回答。')
+      throw new Error('辅助模型未正常完成回答。')
     }
     const blocks = result.blocks()
     const text = blocks.filter(block => block.type === 'text').map(block => block.text).join('\n')
@@ -51,5 +51,5 @@ export async function generate(ctx: Context, snapshot: GenerateOptions, prompt: 
     }))
   }
   if (replies.length) return replies.join('\n')
-  throw new Error('观察模型在两次生成内没有给出文字回答。')
+  throw new Error('辅助模型在两次生成内没有给出文字回答。')
 }

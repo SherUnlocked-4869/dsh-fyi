@@ -15,9 +15,10 @@ import { defaults, languageOf, type Language, type Settings } from '../core/conf
 import type { Scope, TopicList, Topics } from '../core/state.js'
 import type { Control } from '../core/observation.js'
 import { copy, type CopyKey } from './i18n.js'
-import { createApi, createSourceApi, createTopicsApi, type Fetch, type ResponseState } from './api.js'
+import { createApi, createSourceApi, createSuggestionApi, createTopicsApi, type Fetch, type ResponseState } from './api.js'
 import { createPanelStore, Evidence, Panel } from './controls.js'
 import { styles } from './styles.js'
+import { InputSuggestion } from './suggestion.js'
 
 export const inject = ['slots', 'locale', 'configForms', 'remote', 'remote:models']
 
@@ -28,6 +29,7 @@ export function apply(ctx: Context): void {
   const api = createApi(fetcher)
   const topicsApi = createTopicsApi(fetcher)
   const source = createSourceApi(fetcher)
+  const suggestionApi = createSuggestionApi(fetcher)
   const panels = createPanelStore()
   const useSettings = () => {
     const locale = useSyncExternalStore(listener => ctx.locale.subscribe(listener), () => ctx.locale.getSnapshot().active)
@@ -46,6 +48,12 @@ export function apply(ctx: Context): void {
       onClick={() => panels.update(sessionId, { open: !panel.open })}>
       {panel.muted && <span aria-hidden="true">Ⅱ</span>}FYI{panel.count > 0 && <span>{panel.count}</span>}
     </button>
+  }
+
+  const SuggestionOverlay = (props: PropsRuntime<'conversation.input.overlay'>) => {
+    const { language, snapshot } = useSettings()
+    const enabled = snapshot.value?.enabled !== false && snapshot.value?.inputSuggestions !== false
+    return <InputSuggestion {...props} enabled={enabled} language={language} request={suggestionApi} />
   }
 
   const Card = (props: PropsRuntime<'conversation.input.dock'>) => {
@@ -467,6 +475,15 @@ export function apply(ctx: Context): void {
           <input className="dshysk-switch" type="checkbox" role="switch" aria-label={t('enabled')} aria-describedby={`${id}-enabled-description`}
             checked={value.enabled} disabled={busy} onChange={event => { void save([{ op: 'set', path: ['enabled'], value: event.target.checked }]) }} />
         </label>
+        <label className="dshysk-setting-row dshysk-setting-toggle">
+          <span className="dshysk-setting-copy">
+            <span className="dshysk-setting-title">{t('inputSuggestions')}</span>
+            <span className="dshysk-setting-description" id={`${id}-suggestions-description`}>{t('inputSuggestionsHint')}</span>
+            {errorFor('inputSuggestions')}
+          </span>
+          <input className="dshysk-switch" type="checkbox" role="switch" aria-label={t('inputSuggestions')} aria-describedby={`${id}-suggestions-description`}
+            checked={value.inputSuggestions !== false} disabled={busy} onChange={event => { void save([{ op: 'set', path: ['inputSuggestions'], value: event.target.checked }]) }} />
+        </label>
         <div className="dshysk-setting-row">
           <div className="dshysk-setting-copy">
             <label className="dshysk-setting-title" htmlFor={`${id}-language`}>{t('language')}</label>
@@ -562,5 +579,6 @@ export function apply(ctx: Context): void {
   })
   ctx.slots.inject('conversation.input.dock', () => ctx.slots.register({ name: 'conversation.input.dock', id: 'dsh-fyi', order: 70 }, Dock))
   ctx.slots.inject('conversation.input.right', () => ctx.slots.register({ name: 'conversation.input.right', id: 'dsh-fyi', order: 70 }, Toolbar))
+  ctx.slots.inject('conversation.input.overlay', () => ctx.slots.register({ name: 'conversation.input.overlay', id: 'dsh-fyi', order: 70 }, SuggestionOverlay))
   ctx.slots.inject('settings.section', () => ctx.configForms.whileServed(['dsh-fyi'], () => ctx.slots.register({ name: 'settings.section', id: 'dsh-fyi', order: 66, label: 'FYI' }, SettingsPage)))
 }

@@ -8,6 +8,18 @@ export const responseSchema = z.object({
 })
 export type ResponseState = z.infer<typeof responseSchema>
 export type Fetch = (input: string | URL, init?: RequestInit) => Promise<Response>
+export const suggestionResponseSchema = z.object({ suggestion: z.string().nullable() })
+export function createSuggestionApi(fetcher: Fetch) {
+  return async (sessionId: string, locale: string, signal: AbortSignal): Promise<string | undefined> => {
+    const response = await fetcher('/api/dsh-fyi/suggest', {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ sessionId, locale }), signal, credentials: 'same-origin',
+    })
+    if (!response.ok) throw new Error('无法生成输入建议。')
+    return suggestionResponseSchema.parse(await response.json()).suggestion ?? undefined
+  }
+}
+export type SuggestionApi = ReturnType<typeof createSuggestionApi>
 export function createApi(fetcher: Fetch) {
   return async (body: Record<string, unknown>, signal: AbortSignal): Promise<ResponseState> => {
     const response = await fetcher('/api/dsh-fyi', {

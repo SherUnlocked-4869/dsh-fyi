@@ -1,4 +1,5 @@
 export const styles = `
+[data-composer-card]:has([data-dsh-fyi-suggestion]) [data-composer-placeholder] { visibility: hidden !important; }
 .dshysk-anchor {
   position: relative;
   height: 0;
